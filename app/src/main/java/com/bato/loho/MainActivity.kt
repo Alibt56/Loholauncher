@@ -14,10 +14,10 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
-import android.provider.MediaStore
 import android.provider.Settings
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -63,12 +64,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.bato.loho.data.LohoStorage
+import com.bato.loho.service.NotificationRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.abs
+import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
 data class AppInfo(val label: String, val packageName: String, val icon: ImageBitmap)
@@ -85,15 +91,14 @@ data class HomeItem(
 )
 
 data class QuickTileData(val id: String, val title: String, val icon: ImageVector, val activeColor: Color)
-
 data class AlarmItem(val id: Int, val time: String, val label: String, val enabled: Boolean)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                LohoLauncherRoot()
+                LohoLauncherRoot(activity = this)
             }
         }
     }
@@ -106,10 +111,15 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LohoLauncherRoot() {
+fun LohoLauncherRoot(activity: FragmentActivity) {
     val context = LocalContext.current
+    val storage = remember { LohoStorage(context) }
     val configuration = LocalConfiguration.current
     val screenWidthPx = with(LocalDensity.current) { configuration.screenWidthDp.dp.toPx() }
+
+    // Canlı Bildirimler ve Rozet Sayıları
+    val liveNotifications by NotificationRepository.notifications.collectAsState()
+    val badgeCounts by NotificationRepository.badgeCounts.collectAsState()
 
     var installedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     val appMap by remember { derivedStateOf { installedApps.associateBy { it.packageName } } }
@@ -120,32 +130,29 @@ fun LohoLauncherRoot() {
     var showNotifications by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showPageEditor by remember { mutableStateOf(false) }
-    var activeBuiltInApp by remember { mutableStateOf<String?>(null) } // "clock", "calendar", "weather", "calc", "files"
+    var activeBuiltInApp by remember { mutableStateOf<String?>(null) }
 
-    // Çoklu Sayfa, Kilitli & Gizli Uygulamalar
+    // Kalıcı Hafızadan Yüklenen Ayarlar
     var pageCount by remember { mutableStateOf(3) }
     var homeItems by remember { mutableStateOf<List<HomeItem>>(emptyList()) }
-    var lockedApps by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var hiddenApps by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lockedApps by remember { mutableStateOf(storage.lockedApps) }
+    var hiddenApps by remember { mutableStateOf(storage.hiddenApps) }
     var selectedItemForMenu by remember { mutableStateOf<HomeItem?>(null) }
     var openFolder by remember { mutableStateOf<HomeItem?>(null) }
 
-    // Widget & Görünüm Ayarları
     var showClockWidget by remember { mutableStateOf(true) }
     var showSearchWidget by remember { mutableStateOf(true) }
     var showBatteryWidget by remember { mutableStateOf(true) }
     var showNotesWidget by remember { mutableStateOf(false) }
-    var quickNote by remember { mutableStateOf("Loho OS 4.0 hazır") }
-    var iconCornerRadius by remember { mutableStateOf(16f) }
-    var wallpaperPreset by remember { mutableStateOf(0) }
-    var overlayAlpha by remember { mutableStateOf(0.20f) }
-    var fontScale by remember { mutableStateOf(1.0f) }
+    var quickNote by remember { mutableStateOf("Loho OS 5.0 hazır") }
 
-    // Geliştirici Seçenekleri
-    var showFpsOverlay by remember { mutableStateOf(false) }
-    var animationScale by remember { mutableStateOf("1.0x") }
-    var gpuRendering by remember { mutableStateOf(true) }
-    var usbDebugging by remember { mutableStateOf(false) }
+    var iconCornerRadius by remember { mutableStateOf(storage.iconCornerRadius) }
+    var gridColumns by remember { mutableStateOf(storage.gridColumns) }
+    var wallpaperPreset by remember { mutableStateOf(storage.wallpaperPreset) }
+    var overlayAlpha by remember { mutableStateOf(storage.overlayAlpha) }
+    var fontScale by remember { mutableStateOf(storage.fontScale) }
+    var pageTransition by remember { mutableStateOf(storage.pageTransition) }
+    var showFpsOverlay by remember { mutableStateOf(storage.showFpsOverlay) }
 
     // Hızlı Erişim Tüm Hizmetler
     val allQuickTiles = remember {
@@ -174,15 +181,23 @@ fun LohoLauncherRoot() {
     var brightnessLevel by remember { mutableStateOf(0.75f) }
     var volumeLevel by remember { mutableStateOf(0.65f) }
 
-    // Saat & Tarih
+    // Saat, Tarih, Pil ve Dinamik Kapsül
     var currentHour by remember { mutableStateOf("20") }
     var currentMin by remember { mutableStateOf("13") }
-    var currentDateShort by remember { mutableStateOf("24 Ara, Per") }
+    var currentDateShort by remember { mutableStateOf("25 Ara, Cum") }
     var batteryPct by remember { mutableStateOf(100) }
+    var dynamicPillExpanded by remember { mutableStateOf(false) }
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount.coerceAtLeast(1) })
 
-    // Arka plan iş parçacığında uygulama yükleme (takılmaları önler)
+    fun openAppWithLockCheck(pkg: String) {
+        if (pkg in lockedApps) {
+            authenticateBiometric(activity, onSuccess = { launchApp(context, pkg) })
+        } else {
+            launchApp(context, pkg)
+        }
+    }
+
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) { loadInstalledApps(context) }
         installedApps = loaded
@@ -201,7 +216,6 @@ fun LohoLauncherRoot() {
         }
     }
 
-    // 10 Farklı Duvar Kağıdı Teması
     val wallpaperBrush = when (wallpaperPreset) {
         1 -> Brush.verticalGradient(listOf(Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364)))
         2 -> Brush.verticalGradient(listOf(Color(0xFF1F1C2C), Color(0xFF928DAB)))
@@ -241,67 +255,111 @@ fun LohoLauncherRoot() {
                 )
             }
     ) {
-        // 1. Üst Durum Çubuğu
+        // 1. Üst Durum Çubuğu + Dinamik Kapsül (Dynamic Pill)
         Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showControlCenter = false; showNotifications = true }.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showControlCenter = false; showNotifications = true }.padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("$currentHour:$currentMin", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 if (showFpsOverlay) {
-                    Spacer(Modifier.width(8.dp))
-                    Text("120 FPS", color = Color(0xFF30D158), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(6.dp))
+                    Text("120", color = Color(0xFF30D158), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Row(
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showNotifications = false; showControlCenter = true }.padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+            // Dinamik Kapsül
+            val latestNotif = liveNotifications.firstOrNull()
+            Surface(
+                color = Color.Black.copy(0.85f),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .border(0.6.dp, Color.White.copy(0.2f), RoundedCornerShape(20.dp))
+                    .clickable { dynamicPillExpanded = !dynamicPillExpanded }
             ) {
-                if (tileStates["wifi"] == true) Icon(Icons.Rounded.Wifi, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                if (tileStates["bt"] == true) Icon(Icons.Rounded.Bluetooth, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                Icon(Icons.Rounded.SignalCellularAlt, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                Row(
+                    modifier = Modifier.padding(horizontal = if (dynamicPillExpanded) 14.dp else 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        if (latestNotif != null) Icons.Rounded.NotificationsActive else Icons.Rounded.Bolt,
+                        null,
+                        tint = if (latestNotif != null) Color(0xFF0A84FF) else Color(0xFF30D158),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (dynamicPillExpanded && latestNotif != null) latestNotif.title else if (latestNotif != null) "${liveNotifications.size} Bildirim" else "Loho %$batteryPct",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 120.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showNotifications = false; showControlCenter = true }.padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (tileStates["wifi"] == true) Icon(Icons.Rounded.Wifi, null, tint = Color.White, modifier = Modifier.size(14.dp))
                 Text("%$batteryPct", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
 
-        // 2. Ana Ekran Sayfaları
+        // 2. Ana Ekran Sayfaları (3D Geçiş Efektli)
         Column(
-            modifier = Modifier.fillMaxSize().padding(top = 56.dp, bottom = 18.dp, start = 16.dp, end = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(top = 56.dp, bottom = 18.dp, start = 14.dp, end = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
+                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                 val pageItems = homeItems.filter { it.pageIndex == page && it.packageName !in hiddenApps }
-                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            when (pageTransition) {
+                                "Yakınlaştırma" -> {
+                                    val scale = 1f - (pageOffset.absoluteValue * 0.18f).coerceIn(0f, 0.25f)
+                                    scaleX = scale; scaleY = scale
+                                    alpha = 1f - (pageOffset.absoluteValue * 0.4f).coerceIn(0f, 0.5f)
+                                }
+                                "Küp" -> {
+                                    rotationY = pageOffset * -40f
+                                    cameraDistance = 12f * density
+                                }
+                                "Kart" -> {
+                                    rotationZ = pageOffset * -6f
+                                    translationY = pageOffset.absoluteValue * 35f
+                                }
+                            }
+                        },
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     if (page == 0 && showClockWidget) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
-                            // Saate basınca Loho Saat & Alarm açılır
                             Row(
                                 verticalAlignment = Alignment.Top,
                                 modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable { activeBuiltInApp = "clock" }.padding(horizontal = 6.dp)
                             ) {
-                                Text(currentHour, color = Color.White, fontSize = (64 * fontScale).sp, fontWeight = FontWeight.Light)
-                                Text(currentMin, color = Color.White.copy(0.95f), fontSize = (28 * fontScale).sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
+                                Text(currentHour, color = Color.White, fontSize = (62 * fontScale).sp, fontWeight = FontWeight.Light)
+                                Text(currentMin, color = Color.White.copy(0.95f), fontSize = (26 * fontScale).sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
                             }
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(top = 8.dp)) {
-                                // Tarihe basınca Loho Takvim açılır
-                                Text(
-                                    currentDateShort, color = Color.White, fontSize = 18.sp,
-                                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { activeBuiltInApp = "calendar" }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                                // Dereceye basınca Loho Hava Durumu açılır
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { activeBuiltInApp = "weather" }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
+                                Text(currentDateShort, color = Color.White, fontSize = 18.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { activeBuiltInApp = "calendar" }.padding(horizontal = 6.dp, vertical = 2.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { activeBuiltInApp = "weather" }.padding(horizontal = 6.dp, vertical = 2.dp)) {
                                     Text("11°", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                                     Spacer(Modifier.width(4.dp))
                                     Icon(Icons.Rounded.Cloud, null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -311,11 +369,7 @@ fun LohoLauncherRoot() {
                     }
 
                     if (page == 0 && showSearchWidget) {
-                        Surface(
-                            color = Color.White.copy(0.16f),
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.fillMaxWidth().clickable { showDrawer = true }
-                        ) {
+                        Surface(color = Color.White.copy(0.16f), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().clickable { showDrawer = true }) {
                             Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Search, null, tint = Color.White.copy(0.8f), modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
@@ -330,51 +384,25 @@ fun LohoLauncherRoot() {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.BatteryChargingFull, null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Pil %$batteryPct • Optimum Performans", color = Color.White, fontSize = 12.sp)
+                                    Text("Pil %$batteryPct • Bildirim: ${liveNotifications.size}", color = Color.White, fontSize = 12.sp)
                                 }
-                                Text("Loho OS 4.0", color = Color(0xFF64D2FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Loho OS 5.0", color = Color(0xFF64D2FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
-                    if (page == 0 && showNotesWidget) {
-                        Surface(color = Color.White.copy(0.12f), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable { showPageEditor = true }) {
-                            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.EditNote, null, tint = Color(0xFFFFD60A))
-                                Spacer(Modifier.width(8.dp))
-                                Text(quickNote, color = Color.White, fontSize = 13.sp)
-                            }
-                        }
-                    }
-
-                    // İkon Izgarası
+                    // İkon Izgarası (4'lü veya 5'li + Bildirim Rozeti)
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
+                        columns = GridCells.Fixed(gridColumns),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         if (page == 0) {
-                            item {
-                                LohoCustomIcon("Ayarlar", Icons.Rounded.Settings, listOf(Color(0xFF636366), Color(0xFF3A3A3C)), iconCornerRadius.dp) {
-                                    showSettings = true
-                                }
-                            }
-                            item {
-                                LohoCustomIcon("Dosyalar", Icons.Rounded.FolderOpen, listOf(Color(0xFFFF9F0A), Color(0xFFFF6B00)), iconCornerRadius.dp) {
-                                    activeBuiltInApp = "files"
-                                }
-                            }
-                            item {
-                                LohoCustomIcon("Saat", Icons.Rounded.AccessAlarms, listOf(Color(0xFF0A84FF), Color(0xFF0040DD)), iconCornerRadius.dp) {
-                                    activeBuiltInApp = "clock"
-                                }
-                            }
-                            item {
-                                LohoCustomIcon("Widget+", Icons.Rounded.Widgets, listOf(Color(0xFF5856D6), Color(0xFF3634A3)), iconCornerRadius.dp) {
-                                    showPageEditor = true
-                                }
-                            }
+                            item { LohoCustomIcon("Ayarlar", Icons.Rounded.Settings, listOf(Color(0xFF636366), Color(0xFF3A3A3C)), iconCornerRadius.dp) { showSettings = true } }
+                            item { LohoCustomIcon("Dosyalar", Icons.Rounded.FolderOpen, listOf(Color(0xFFFF9F0A), Color(0xFFFF6B00)), iconCornerRadius.dp) { activeBuiltInApp = "files" } }
+                            item { LohoCustomIcon("Saat", Icons.Rounded.AccessAlarms, listOf(Color(0xFF0A84FF), Color(0xFF0040DD)), iconCornerRadius.dp) { activeBuiltInApp = "clock" } }
+                            item { LohoCustomIcon("Widget+", Icons.Rounded.Widgets, listOf(Color(0xFF5856D6), Color(0xFF3634A3)), iconCornerRadius.dp) { showPageEditor = true } }
                         }
 
                         items(pageItems, key = { it.id }) { item ->
@@ -403,15 +431,44 @@ fun LohoLauncherRoot() {
                                         )
                                     }
                             ) {
-                                val app = appMap[item.packageName]
-                                if (app != null) {
+                                if (item.isFolder) {
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { launchApp(context, app.packageName) }.padding(4.dp)
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { openFolder = item }.padding(4.dp)
                                     ) {
-                                        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(iconCornerRadius.dp)))
+                                        Box(
+                                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(iconCornerRadius.dp)).background(Color.White.copy(0.22f)).border(1.dp, Color.White.copy(0.3f), RoundedCornerShape(iconCornerRadius.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) { Icon(Icons.Rounded.Folder, null, tint = Color.White, modifier = Modifier.size(28.dp)) }
                                         Spacer(Modifier.height(5.dp))
-                                        Text(app.label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(item.title, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                } else {
+                                    val app = appMap[item.packageName]
+                                    if (app != null) {
+                                        val badge = badgeCounts[app.packageName] ?: 0
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { openAppWithLockCheck(app.packageName) }.padding(4.dp)
+                                        ) {
+                                            Box {
+                                                Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(iconCornerRadius.dp)))
+                                                if (badge > 0) {
+                                                    Box(
+                                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(20.dp).clip(CircleShape).background(Color(0xFFFF3B30)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) { Text(if (badge > 99) "99" else "$badge", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                                }
+                                                if (app.packageName in lockedApps) {
+                                                    Box(
+                                                        modifier = Modifier.align(Alignment.BottomEnd).size(18.dp).clip(CircleShape).background(Color.Black.copy(0.75f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) { Icon(Icons.Rounded.Lock, null, tint = Color(0xFFFFD60A), modifier = Modifier.size(11.dp)) }
+                                                }
+                                            }
+                                            Spacer(Modifier.height(5.dp))
+                                            Text(app.label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }
@@ -423,62 +480,66 @@ fun LohoLauncherRoot() {
             // Sayfa Noktaları
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
                 repeat(pageCount) { index ->
-                    Box(
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                            .size(if (pagerState.currentPage == index) 9.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(if (pagerState.currentPage == index) Color.White else Color.White.copy(0.4f))
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 4.dp).size(if (pagerState.currentPage == index) 9.dp else 6.dp).clip(CircleShape).background(if (pagerState.currentPage == index) Color.White else Color.White.copy(0.4f)))
                 }
             }
 
             // Alt Dock
             Row(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                    .clip(RoundedCornerShape(30.dp)).background(Color.White.copy(0.18f))
-                    .border(1.dp, Color.White.copy(0.25f), RoundedCornerShape(30.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().clip(RoundedCornerShape(30.dp)).background(Color.White.copy(0.18f)).border(1.dp, Color.White.copy(0.25f), RoundedCornerShape(30.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LohoCustomIcon(null, Icons.Rounded.Call, listOf(Color(0xFF34C759), Color(0xFF1F9E42)), iconCornerRadius.dp) { openIntentSafe(context, Intent(Intent.ACTION_DIAL)) }
-                LohoCustomIcon(null, Icons.Rounded.ChatBubble, listOf(Color(0xFF0A84FF), Color(0xFF0051A8)), iconCornerRadius.dp) {
-                    openIntentSafe(context, Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_MESSAGING) })
-                }
+                LohoCustomIcon(null, Icons.Rounded.ChatBubble, listOf(Color(0xFF0A84FF), Color(0xFF0051A8)), iconCornerRadius.dp) { openIntentSafe(context, Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_MESSAGING) }) }
                 LohoCustomIcon(null, Icons.Rounded.Apps, listOf(Color(0xFF5856D6), Color(0xFF0A84FF)), iconCornerRadius.dp) { showDrawer = true }
                 LohoCustomIcon(null, Icons.Rounded.Calculate, listOf(Color(0xFFFF9F0A), Color(0xFFFF375F)), iconCornerRadius.dp) { activeBuiltInApp = "calc" }
             }
         }
 
-        // 3. XOS Tarzı Uzun Basma Menüsü
+        // 3. XOS Tarzı Uzun Basma Menüsü (Klasör + Parmak İzi Kilidi + Gizle)
         selectedItemForMenu?.let { item ->
             val pkg = item.packageName
             val isLocked = pkg != null && pkg in lockedApps
-            Box(
-                modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.35f)).clickable { selectedItemForMenu = null },
-                contentAlignment = Alignment.Center
-            ) {
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.35f)).clickable { selectedItemForMenu = null }, contentAlignment = Alignment.Center) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF232326).copy(0.96f)).border(0.8.dp, Color.White.copy(0.14f), RoundedCornerShape(22.dp))
-                        .clickable(enabled = false) {}
+                    modifier = Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(22.dp)).background(Color(0xFF232326).copy(0.96f)).border(0.8.dp, Color.White.copy(0.14f), RoundedCornerShape(22.dp)).clickable(enabled = false) {}
                 ) {
                     if (pkg != null) {
                         Row(modifier = Modifier.fillMaxWidth().clickable {
                             lockedApps = if (isLocked) lockedApps - pkg else lockedApps + pkg
+                            storage.lockedApps = lockedApps
                             selectedItemForMenu = null
-                        }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock, null, tint = Color.White)
                             Spacer(Modifier.width(14.dp))
-                            Text(if (isLocked) "Uygulama Kilidini Aç" else "Bu Uygulamayı Kilitle", color = Color.White, fontSize = 15.sp)
+                            Text(if (isLocked) "Parmak İzi Kilidini Kaldır" else "Parmak İzi ile Kilitle", color = Color.White, fontSize = 15.sp)
                         }
                         Row(modifier = Modifier.fillMaxWidth().clickable {
                             hiddenApps = hiddenApps + pkg
+                            storage.hiddenApps = hiddenApps
                             selectedItemForMenu = null
-                        }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.VisibilityOff, null, tint = Color.White)
                             Spacer(Modifier.width(14.dp))
                             Text("Bu Uygulamayı Gizle", color = Color.White, fontSize = 15.sp)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth().clickable {
+                            val existingFolder = homeItems.firstOrNull { it.isFolder }
+                            homeItems = if (existingFolder != null) {
+                                homeItems.filterNot { it.id == item.id }.map {
+                                    if (it.id == existingFolder.id) it.copy(folderApps = (it.folderApps + pkg).distinct()) else it
+                                }
+                            } else {
+                                homeItems.filterNot { it.id == item.id } + HomeItem(
+                                    id = "folder_${System.currentTimeMillis()}", title = "Klasör", isFolder = true, folderApps = listOf(pkg), pageIndex = item.pageIndex
+                                )
+                            }
+                            selectedItemForMenu = null
+                        }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.CreateNewFolder, null, tint = Color(0xFF30D158))
+                            Spacer(Modifier.width(14.dp))
+                            Text("Klasöre Ekle", color = Color.White, fontSize = 15.sp)
                         }
                         HorizontalDivider(color = Color.White.copy(0.12f))
                     }
@@ -486,13 +547,13 @@ fun LohoLauncherRoot() {
                         PopupActionItem(Icons.Rounded.Share, "Paylaş") { if (pkg != null) shareText(context, "https://play.google.com/store/apps/details?id=$pkg"); selectedItemForMenu = null }
                         PopupActionItem(Icons.Rounded.Close, "Kaldır") { homeItems = homeItems.filterNot { it.id == item.id }; selectedItemForMenu = null }
                         PopupActionItem(Icons.Rounded.DeleteOutline, "Sil") { if (pkg != null) uninstallApp(context, pkg); selectedItemForMenu = null }
-                        PopupActionItem(Icons.Rounded.Info, "Uygulama bilgileri") { if (pkg != null) openAppDetails(context, pkg); selectedItemForMenu = null }
+                        PopupActionItem(Icons.Rounded.Info, "Bilgiler") { if (pkg != null) openAppDetails(context, pkg); selectedItemForMenu = null }
                     }
                 }
             }
         }
 
-        // 4. Dahili Loho Sistem Uygulamaları (Saat, Takvim, Hava Durumu, Hesap Makinesi, Dosya Yöneticisi)
+        // 4. Dahili Loho Sistem Uygulamaları
         when (activeBuiltInApp) {
             "clock" -> LohoClockApp(currentHour, currentMin) { activeBuiltInApp = null }
             "calendar" -> LohoCalendarApp(currentDateShort) { activeBuiltInApp = null }
@@ -507,7 +568,7 @@ fun LohoLauncherRoot() {
                 apps = installedApps.filter { it.packageName !in hiddenApps },
                 cornerRadius = iconCornerRadius,
                 onClose = { showDrawer = false },
-                onAppClick = { pkg -> launchApp(context, pkg); showDrawer = false },
+                onAppClick = { pkg -> openAppWithLockCheck(pkg); showDrawer = false },
                 onAddToHome = { app ->
                     if (homeItems.none { it.packageName == app.packageName }) {
                         homeItems = homeItems + HomeItem(app.packageName, app.label, app.packageName, pageIndex = pagerState.currentPage)
@@ -518,7 +579,7 @@ fun LohoLauncherRoot() {
             )
         }
 
-        // 6. Hızlı Erişim Paneli (Tüm Hizmetler + Düzenleme)
+        // 6. Hızlı Erişim Paneli
         AnimatedVisibility(visible = showControlCenter, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             LohoControlCenter(
                 allTiles = allQuickTiles, visibleTileIds = visibleTileIds, tileStates = tileStates,
@@ -544,43 +605,63 @@ fun LohoLauncherRoot() {
             )
         }
 
-        // 7. Bildirim Merkezi
+        // 7. Gerçek Bildirim Merkezi (Canlı Bildirimler)
         AnimatedVisibility(visible = showNotifications, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.88f)).clickable { showNotifications = false }.padding(top = 60.dp, start = 20.dp, end = 20.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("$currentHour:$currentMin", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.Light)
-                    Text(currentDateShort, color = Color.White.copy(0.75f), fontSize = 18.sp)
-                    Spacer(Modifier.height(12.dp))
+            Column(modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.90f)).statusBarsPadding().padding(20.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("$currentHour:$currentMin", color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Light)
+                        Text(currentDateShort, color = Color.White.copy(0.7f), fontSize = 16.sp)
+                    }
+                    IconButton(onClick = { showNotifications = false }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+                }
+                Spacer(Modifier.height(16.dp))
+                if (liveNotifications.isEmpty()) {
                     Surface(color = Color.White.copy(0.12f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Loho Bildirim Merkezi", color = Color.White, fontWeight = FontWeight.Bold)
-                            Text("Pil %$batteryPct • Kilitli: ${lockedApps.size} • Gizli: ${hiddenApps.size}", color = Color.White.copy(0.75f), fontSize = 13.sp)
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Bildirim yok veya izin verilmedi", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Button(onClick = { openIntentSafe(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+                                Text("Bildirim İznini Aç")
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(liveNotifications, key = { it.key }) { notif ->
+                            Surface(
+                                color = Color.White.copy(0.14f),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    openAppWithLockCheck(notif.packageName)
+                                    showNotifications = false
+                                }
+                            ) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(notif.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    if (notif.text.isNotBlank()) Text(notif.text, color = Color.White.copy(0.8f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 8. Ayrıntılı XOS Tarzı Loho Ayarlar
+        // 8. Kalıcı & Yedeklemeli Loho Ayarlar
         if (showSettings) {
             LohoSettingsScreen(
-                iconCornerRadius = iconCornerRadius, onCornerChange = { iconCornerRadius = it },
-                fontScale = fontScale, onFontScaleChange = { fontScale = it },
-                wallpaperPreset = wallpaperPreset, onWallpaperPreset = { wallpaperPreset = it },
-                overlayAlpha = overlayAlpha, onOverlayAlpha = { overlayAlpha = it },
-                volumeLevel = volumeLevel, onVolumeChange = { volumeLevel = it },
-                isWifiOn = tileStates["wifi"] == true, onWifiToggle = { tileStates = tileStates + ("wifi" to (tileStates["wifi"] != true)) },
-                isBtOn = tileStates["bt"] == true, onBtToggle = { tileStates = tileStates + ("bt" to (tileStates["bt"] != true)) },
-                showFpsOverlay = showFpsOverlay, onFpsToggle = { showFpsOverlay = it },
-                animationScale = animationScale, onAnimationScale = { animationScale = it },
-                gpuRendering = gpuRendering, onGpuToggle = { gpuRendering = it },
-                usbDebugging = usbDebugging, onUsbToggle = { usbDebugging = it },
-                lockedCount = lockedApps.size, hiddenCount = hiddenApps.size, onResetHidden = { hiddenApps = emptySet() },
-                showClockWidget = showClockWidget, onClockToggle = { showClockWidget = it },
-                showSearchWidget = showSearchWidget, onSearchToggle = { showSearchWidget = it },
-                showBatteryWidget = showBatteryWidget, onBatteryToggle = { showBatteryWidget = it },
-                showNotesWidget = showNotesWidget, onNotesToggle = { showNotesWidget = it },
-                batteryPct = batteryPct, onSetDefaultHome = { openIntentSafe(context, Intent(Settings.ACTION_HOME_SETTINGS)) },
+                iconCornerRadius = iconCornerRadius, onCornerChange = { iconCornerRadius = it; storage.iconCornerRadius = it },
+                gridColumns = gridColumns, onGridColumnsChange = { gridColumns = it; storage.gridColumns = it },
+                pageTransition = pageTransition, onPageTransitionChange = { pageTransition = it; storage.pageTransition = it },
+                fontScale = fontScale, onFontScaleChange = { fontScale = it; storage.fontScale = it },
+                wallpaperPreset = wallpaperPreset, onWallpaperPreset = { wallpaperPreset = it; storage.wallpaperPreset = it },
+                overlayAlpha = overlayAlpha, onOverlayAlpha = { overlayAlpha = it; storage.overlayAlpha = it },
+                showFpsOverlay = showFpsOverlay, onFpsToggle = { showFpsOverlay = it; storage.showFpsOverlay = it },
+                lockedCount = lockedApps.size, hiddenCount = hiddenApps.size,
+                onResetHidden = { hiddenApps = emptySet(); storage.hiddenApps = emptySet() },
+                onExportBackup = { shareText(context, storage.exportBackupJson()) },
+                onOpenNotifPermission = { openIntentSafe(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                onSetDefaultHome = { openIntentSafe(context, Intent(Settings.ACTION_HOME_SETTINGS)) },
                 onClose = { showSettings = false }
             )
         }
@@ -588,9 +669,7 @@ fun LohoLauncherRoot() {
         // 9. Widget & Sayfa Düzenleyici
         if (showPageEditor) {
             AlertDialog(
-                onDismissRequest = { showPageEditor = false },
-                containerColor = Color(0xFF1C1C1E),
-                title = { Text("Widget & Sayfa Yöneticisi", color = Color.White) },
+                onDismissRequest = { showPageEditor = false }, containerColor = Color(0xFF1C1C1E), title = { Text("Widget & Sayfa Yöneticisi", color = Color.White) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Toplam Sayfa: $pageCount", color = Color.White)
@@ -598,18 +677,154 @@ fun LohoLauncherRoot() {
                             Button(onClick = { pageCount++ }, modifier = Modifier.weight(1f)) { Text("Sayfa Ekle") }
                             OutlinedButton(onClick = { if (pageCount > 1) pageCount-- }, modifier = Modifier.weight(1f)) { Text("Sil") }
                         }
-                        HorizontalDivider(color = Color.White.copy(0.12f))
+                        Button(onClick = { homeItems = homeItems.map { it.copy(offsetX = 0f, offsetY = 0f) }; showPageEditor = false }, modifier = Modifier.fillMaxWidth()) {
+                            Text("İkonları Izgaraya Hizala")
+                        }
                         WidgetToggleRow("Saat & Hava Durumu", showClockWidget) { showClockWidget = it }
                         WidgetToggleRow("Arama Çubuğu", showSearchWidget) { showSearchWidget = it }
                         WidgetToggleRow("Pil & Sistem Durumu", showBatteryWidget) { showBatteryWidget = it }
                         WidgetToggleRow("Hızlı Not", showNotesWidget) { showNotesWidget = it }
-                        if (showNotesWidget) {
-                            OutlinedTextField(value = quickNote, onValueChange = { quickNote = it }, label = { Text("Not") }, singleLine = true)
-                        }
                     }
                 },
                 confirmButton = { TextButton(onClick = { showPageEditor = false }) { Text("Tamam") } }
             )
+        }
+
+        // 10. Açılan Klasör
+        openFolder?.let { folder ->
+            AlertDialog(
+                onDismissRequest = { openFolder = null }, containerColor = Color(0xFF1C1C1E), title = { Text(folder.title, color = Color.White) },
+                text = {
+                    LazyVerticalGrid(columns = GridCells.Fixed(3), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(folder.folderApps) { pkg ->
+                            val app = appMap[pkg]
+                            if (app != null) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { openAppWithLockCheck(pkg); openFolder = null }) {
+                                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(iconCornerRadius.dp)))
+                                    Text(app.label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { openFolder = null }) { Text("Kapat") } }
+            )
+        }
+    }
+}
+
+private fun authenticateBiometric(activity: FragmentActivity, onSuccess: () -> Unit) {
+    val executor = ContextCompat.getMainExecutor(activity)
+    val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            super.onAuthenticationSucceeded(result)
+            onSuccess()
+        }
+    })
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Loho Uygulama Kilidi")
+        .setSubtitle("Devam etmek için kimliğinizi doğrulayın")
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        .build()
+    prompt.authenticate(info)
+}
+
+@Composable
+fun LohoSettingsScreen(
+    iconCornerRadius: Float, onCornerChange: (Float) -> Unit,
+    gridColumns: Int, onGridColumnsChange: (Int) -> Unit,
+    pageTransition: String, onPageTransitionChange: (String) -> Unit,
+    fontScale: Float, onFontScaleChange: (Float) -> Unit,
+    wallpaperPreset: Int, onWallpaperPreset: (Int) -> Unit,
+    overlayAlpha: Float, onOverlayAlpha: (Float) -> Unit,
+    showFpsOverlay: Boolean, onFpsToggle: (Boolean) -> Unit,
+    lockedCount: Int, hiddenCount: Int, onResetHidden: () -> Unit,
+    onExportBackup: () -> Unit, onOpenNotifPermission: () -> Unit,
+    onSetDefaultHome: () -> Unit, onClose: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var activePage by remember { mutableStateOf<String?>(null) }
+
+    val categories = listOf(
+        Triple("display", "Ekran, Izgara & 3D Geçiş", Pair(Icons.Rounded.DisplaySettings, Color(0xFF30D158))),
+        Triple("wallpaper", "Duvar Kağıdı (10 Tema)", Pair(Icons.Rounded.Wallpaper, Color(0xFFFF375F))),
+        Triple("notif", "Bildirim Servisi & Rozetler", Pair(Icons.Rounded.NotificationsActive, Color(0xFF0A84FF))),
+        Triple("privacy", "Parmak İzi Kilidi & Gizlilik", Pair(Icons.Rounded.Fingerprint, Color(0xFFBF5AF2))),
+        Triple("backup", "Yedekleme & Geri Yükleme", Pair(Icons.Rounded.Backup, Color(0xFFFF9F0A))),
+        Triple("dev", "Geliştirici Seçenekleri", Pair(Icons.Rounded.DeveloperMode, Color(0xFFFF453A))),
+        Triple("about", "Loho OS 5.0 Hakkında", Pair(Icons.Rounded.Info, Color(0xFF8E8E93)))
+    )
+
+    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (activePage != null) IconButton(onClick = { activePage = null }) { Icon(Icons.Rounded.ArrowBack, null, tint = Color.White) }
+                Text(if (activePage == null) "Loho Ayarlar" else categories.first { it.first == activePage }.second, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+        }
+
+        if (activePage == null) {
+            OutlinedTextField(value = query, onValueChange = { query = it }, placeholder = { Text("Ayarlarda ara...") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp))
+            val filtered = if (query.isBlank()) categories else categories.filter { it.second.contains(query, ignoreCase = true) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(filtered) { (id, title, iconPair) ->
+                    Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable { activePage = id }) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconPair.second), contentAlignment = Alignment.Center) { Icon(iconPair.first, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+                            Spacer(Modifier.width(14.dp))
+                            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Icon(Icons.Rounded.ChevronRight, null, tint = Color.Gray)
+                        }
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.height(12.dp))
+            Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    when (activePage) {
+                        "display" -> {
+                            Text("İkon Köşe Yuvarlaklığı: ${iconCornerRadius.toInt()} dp", color = Color.White)
+                            Slider(value = iconCornerRadius, onValueChange = onCornerChange, valueRange = 6f..30f)
+                            Text("Izgara Sütun Sayısı: $gridColumns", color = Color.White)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(4, 5).forEach { c -> FilterChip(selected = gridColumns == c, onClick = { onGridColumnsChange(c) }, label = { Text("${c}'lü Izgara") }) }
+                            }
+                            Text("3D Sayfa Geçiş Efekti: $pageTransition", color = Color.White)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("Varsayılan", "Yakınlaştırma", "Küp", "Kart").forEach { t ->
+                                    FilterChip(selected = pageTransition == t, onClick = { onPageTransitionChange(t) }, label = { Text(t, fontSize = 11.sp) })
+                                }
+                            }
+                        }
+                        "wallpaper" -> {
+                            LazyVerticalGrid(columns = GridCells.Fixed(5), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(100.dp)) {
+                                items((0..9).toList()) { idx -> FilterChip(selected = wallpaperPreset == idx, onClick = { onWallpaperPreset(idx) }, label = { Text("T${idx + 1}", fontSize = 11.sp) }) }
+                            }
+                            Text("Karartma: ${(overlayAlpha * 100).toInt()}%", color = Color.White)
+                            Slider(value = overlayAlpha, onValueChange = onOverlayAlpha, valueRange = 0f..0.8f)
+                        }
+                        "notif" -> {
+                            Text("Gerçek bildirimlerin ve kırmızı rozetlerin görünmesi için Loho Bildirim Servisi'ne izin verin.", color = Color.Gray, fontSize = 13.sp)
+                            Button(onClick = onOpenNotifPermission, modifier = Modifier.fillMaxWidth()) { Text("Bildirim İzni Ver") }
+                        }
+                        "privacy" -> {
+                            Text("Parmak İzi ile Kilitli: $lockedCount • Gizli: $hiddenCount", color = Color.White)
+                            Button(onClick = onResetHidden, modifier = Modifier.fillMaxWidth()) { Text("Tüm Gizli Uygulamaları Göster") }
+                        }
+                        "backup" -> {
+                            Text("Tüm Loho ayarlarınızı JSON yedeği olarak paylaşın veya kaydedin.", color = Color.Gray, fontSize = 13.sp)
+                            Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) { Text("Yedeği Dışa Aktar (.loho JSON)") }
+                        }
+                        "dev" -> WidgetToggleRow("Canlı FPS Sayacı", showFpsOverlay, onFpsToggle)
+                        "about" -> {
+                            Text("Loho OS 5.0 (Faz 2) • Bato Apps", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Button(onClick = onSetDefaultHome, modifier = Modifier.fillMaxWidth()) { Text("Varsayılan Ana Ekran Olarak Seç") }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -622,42 +837,36 @@ fun WidgetToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean) 
     }
 }
 
-// --- DAHİLİ UYGULAMA 1: SAAT & ALARM ---
+@Composable
+fun PopupActionItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).clickable { onClick() }.padding(vertical = 6.dp)) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(label, color = Color.White.copy(0.92f), fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2, lineHeight = 13.sp)
+    }
+}
+
 @Composable
 fun LohoClockApp(hour: String, min: String, onClose: () -> Unit) {
-    var alarms by remember {
-        mutableStateOf(
-            listOf(
-                AlarmItem(1, "07:00", "Sabah Alarmı", true),
-                AlarmItem(2, "08:30", "Hatırlatıcı", false)
-            )
-        )
-    }
+    var alarms by remember { mutableStateOf(listOf(AlarmItem(1, "07:00", "Sabah Alarmı", true))) }
     var newTime by remember { mutableStateOf("09:00") }
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().padding(18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Loho Saat & Alarm", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
         }
-        Spacer(Modifier.height(16.dp))
-        Text("$hour:$min", color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Spacer(Modifier.height(20.dp))
+        Text("$hour:$min", color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light, modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = newTime, onValueChange = { newTime = it }, label = { Text("Saat (09:00)") }, singleLine = true, modifier = Modifier.weight(1f))
-            Button(onClick = { alarms = alarms + AlarmItem(alarms.size + 1, newTime, "Yeni Alarm", true) }) { Text("Ekle") }
+            OutlinedTextField(value = newTime, onValueChange = { newTime = it }, label = { Text("Saat") }, singleLine = true, modifier = Modifier.weight(1f))
+            Button(onClick = { alarms = alarms + AlarmItem(alarms.size + 1, newTime, "Alarm", true) }) { Text("Ekle") }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(alarms, key = { it.id }) { alarm ->
                 Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text(alarm.time, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                            Text(alarm.label, color = Color.Gray, fontSize = 13.sp)
-                        }
-                        Switch(checked = alarm.enabled, onCheckedChange = { c ->
-                            alarms = alarms.map { if (it.id == alarm.id) it.copy(enabled = c) else it }
-                        })
+                        Column { Text(alarm.time, color = Color.White, fontSize = 26.sp); Text(alarm.label, color = Color.Gray, fontSize = 13.sp) }
+                        Switch(checked = alarm.enabled, onCheckedChange = { c -> alarms = alarms.map { if (it.id == alarm.id) it.copy(enabled = c) else it } })
                     }
                 }
             }
@@ -665,7 +874,6 @@ fun LohoClockApp(hour: String, min: String, onClose: () -> Unit) {
     }
 }
 
-// --- DAHİLİ UYGULAMA 2: TAKVİM ---
 @Composable
 fun LohoCalendarApp(todayText: String, onClose: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().padding(18.dp)) {
@@ -673,24 +881,19 @@ fun LohoCalendarApp(todayText: String, onClose: () -> Unit) {
             Text("Loho Takvim", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
         }
-        Text("Aralık 2026 • $todayText", color = Color(0xFF0A84FF), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("Aralık 2026 • $todayText", color = Color(0xFF0A84FF), fontSize = 16.sp)
         Spacer(Modifier.height(16.dp))
         LazyVerticalGrid(columns = GridCells.Fixed(7), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")) { d ->
-                Text(d, color = Color.Gray, fontSize = 12.sp, textAlign = TextAlign.Center)
-            }
+            items(listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")) { d -> Text(d, color = Color.Gray, fontSize = 12.sp, textAlign = TextAlign.Center) }
             items((1..31).toList()) { day ->
-                val isToday = day == 24
-                Box(
-                    modifier = Modifier.aspectRatio(1f).clip(CircleShape).background(if (isToday) Color(0xFF0A84FF) else Color.Transparent),
-                    contentAlignment = Alignment.Center
-                ) { Text("$day", color = Color.White, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal) }
+                Box(modifier = Modifier.aspectRatio(1f).clip(CircleShape).background(if (day == 25) Color(0xFF0A84FF) else Color.Transparent), contentAlignment = Alignment.Center) {
+                    Text("$day", color = Color.White, fontWeight = if (day == 25) FontWeight.Bold else FontWeight.Normal)
+                }
             }
         }
     }
 }
 
-// --- DAHİLİ UYGULAMA 3: HAVA DURUMU ---
 @Composable
 fun LohoWeatherApp(onClose: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF141E30), Color(0xFF243B55)))).statusBarsPadding().padding(18.dp)) {
@@ -698,34 +901,17 @@ fun LohoWeatherApp(onClose: () -> Unit) {
             Text("İstanbul, Kartal", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
         }
-        Spacer(Modifier.height(24.dp))
-        Text("11°", color = Color.White, fontSize = 84.sp, fontWeight = FontWeight.Thin, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Text("Parçalı Bulutlu • Nem %68 • Rüzgar 14 km/s", color = Color.White.copy(0.85f), modifier = Modifier.align(Alignment.CenterHorizontally))
-        Spacer(Modifier.height(28.dp))
-        listOf("Cuma" to "12° / 7°", "Cumartesi" to "10° / 6°", "Pazar" to "9° / 5°", "Pazartesi" to "13° / 7°").forEach { (day, temp) ->
-            Surface(color = Color.White.copy(0.12f), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(day, color = Color.White, fontSize = 15.sp)
-                    Text(temp, color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
+        Text("11°", color = Color.White, fontSize = 84.sp, fontWeight = FontWeight.Thin, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp))
+        Text("Parçalı Bulutlu • Nem %68", color = Color.White.copy(0.85f), modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
-// --- DAHİLİ UYGULAMA 4: HESAP MAKİNESİ ---
 @Composable
 fun LohoCalculatorApp(onClose: () -> Unit) {
     var display by remember { mutableStateOf("0") }
     var firstNum by remember { mutableStateOf<Double?>(null) }
     var op by remember { mutableStateOf<String?>(null) }
-    val keys = listOf(
-        listOf("C", "⌫", "%", "÷"),
-        listOf("7", "8", "9", "×"),
-        listOf("4", "5", "6", "-"),
-        listOf("1", "2", "3", "+"),
-        listOf("0", ".", "=")
-    )
+    val keys = listOf(listOf("C", "⌫", "%", "÷"), listOf("7", "8", "9", "×"), listOf("4", "5", "6", "-"), listOf("1", "2", "3", "+"), listOf("0", ".", "="))
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Hesap Makinesi", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -744,13 +930,8 @@ fun LohoCalculatorApp(onClose: () -> Unit) {
                                     "⌫" -> display = if (display.length > 1) display.dropLast(1) else "0"
                                     "÷", "×", "-", "+" -> { firstNum = display.toDoubleOrNull(); op = key; display = "0" }
                                     "=" -> {
-                                        val b = display.toDoubleOrNull() ?: 0.0
-                                        val a = firstNum ?: 0.0
-                                        val res = when (op) {
-                                            "+" -> a + b; "-" -> a - b; "×" -> a * b
-                                            "÷" -> if (b != 0.0) a / b else 0.0
-                                            else -> b
-                                        }
+                                        val b = display.toDoubleOrNull() ?: 0.0; val a = firstNum ?: 0.0
+                                        val res = when (op) { "+" -> a + b; "-" -> a - b; "×" -> a * b; "÷" -> if (b != 0.0) a / b else 0.0; else -> b }
                                         display = if (res % 1.0 == 0.0) res.toLong().toString() else res.toString()
                                         firstNum = null; op = null
                                     }
@@ -768,20 +949,11 @@ fun LohoCalculatorApp(onClose: () -> Unit) {
     }
 }
 
-// --- DAHİLİ UYGULAMA 5: DOSYA YÖNETİCİSİ ---
 @Composable
 fun LohoFileManagerApp(context: Context, onClose: () -> Unit) {
     val stat = remember { StatFs(Environment.getDataDirectory().path) }
     val totalGb = (stat.blockCountLong * stat.blockSizeLong) / (1024 * 1024 * 1024)
     val freeGb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024 * 1024 * 1024)
-    val categories = listOf(
-        Triple("Görseller", Icons.Rounded.Image, Color(0xFF30D158)),
-        Triple("Videolar", Icons.Rounded.VideoLibrary, Color(0xFFFF375F)),
-        Triple("Müzik", Icons.Rounded.MusicNote, Color(0xFF5E5CE6)),
-        Triple("Belgeler", Icons.Rounded.Description, Color(0xFF0A84FF)),
-        Triple("APK Dosyaları", Icons.Rounded.Android, Color(0xFF34C759)),
-        Triple("İndirilenler", Icons.Rounded.Download, Color(0xFFFF9F0A))
-    )
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().padding(18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Loho Dosyalar", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -790,173 +962,9 @@ fun LohoFileManagerApp(context: Context, onClose: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("Dahili Depolama", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("${totalGb - freeGb} GB kullanıldı / $totalGb GB toplam ($freeGb GB boş)", color = Color.Gray, fontSize = 13.sp)
+                Text("Dahili Depolama: ${totalGb - freeGb} GB / $totalGb GB", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { if (totalGb > 0) ((totalGb - freeGb).toFloat() / totalGb.toFloat()) else 0.5f },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        LazyVerticalGrid(columns = GridCells.Fixed(2), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(categories) { (name, icon, color) ->
-                Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(18.dp), modifier = Modifier.clickable {
-                    openIntentSafe(context, Intent(Intent.ACTION_VIEW).apply { type = "*/*" })
-                }) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon, null, tint = color, modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PopupActionItem(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).clickable { onClick() }.padding(vertical = 6.dp)) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = Color.White.copy(0.92f), fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2, lineHeight = 13.sp)
-    }
-}
-
-@Composable
-fun LohoSettingsScreen(
-    iconCornerRadius: Float, onCornerChange: (Float) -> Unit,
-    fontScale: Float, onFontScaleChange: (Float) -> Unit,
-    wallpaperPreset: Int, onWallpaperPreset: (Int) -> Unit,
-    overlayAlpha: Float, onOverlayAlpha: (Float) -> Unit,
-    volumeLevel: Float, onVolumeChange: (Float) -> Unit,
-    isWifiOn: Boolean, onWifiToggle: () -> Unit,
-    isBtOn: Boolean, onBtToggle: () -> Unit,
-    showFpsOverlay: Boolean, onFpsToggle: (Boolean) -> Unit,
-    animationScale: String, onAnimationScale: (String) -> Unit,
-    gpuRendering: Boolean, onGpuToggle: (Boolean) -> Unit,
-    usbDebugging: Boolean, onUsbToggle: (Boolean) -> Unit,
-    lockedCount: Int, hiddenCount: Int, onResetHidden: () -> Unit,
-    showClockWidget: Boolean, onClockToggle: (Boolean) -> Unit,
-    showSearchWidget: Boolean, onSearchToggle: (Boolean) -> Unit,
-    showBatteryWidget: Boolean, onBatteryToggle: (Boolean) -> Unit,
-    showNotesWidget: Boolean, onNotesToggle: (Boolean) -> Unit,
-    batteryPct: Int, onSetDefaultHome: () -> Unit, onClose: () -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    var activePage by remember { mutableStateOf<String?>(null) }
-
-    val categories = listOf(
-        Triple("wifi", "Wi-Fi ve Ağ Ayarları", Pair(Icons.Rounded.Wifi, Color(0xFF0A84FF))),
-        Triple("bt", "Bluetooth ve Bağlı Cihazlar", Pair(Icons.Rounded.Bluetooth, Color(0xFF5E5CE6))),
-        Triple("display", "Ekran ve İkonlar", Pair(Icons.Rounded.DisplaySettings, Color(0xFF30D158))),
-        Triple("sound", "Ses ve Titreşim", Pair(Icons.Rounded.VolumeUp, Color(0xFFFF9F0A))),
-        Triple("wallpaper", "Duvar Kağıdı (10 Tema)", Pair(Icons.Rounded.Wallpaper, Color(0xFFFF375F))),
-        Triple("privacy", "Gizlilik ve Uygulama Kilidi", Pair(Icons.Rounded.Lock, Color(0xFFBF5AF2))),
-        Triple("widgets", "Ana Ekran ve Widget'lar", Pair(Icons.Rounded.Widgets, Color(0xFF64D2FF))),
-        Triple("battery", "Pil ve Sağlık", Pair(Icons.Rounded.BatteryChargingFull, Color(0xFF34C759))),
-        Triple("dev", "Geliştirici Seçenekleri", Pair(Icons.Rounded.DeveloperMode, Color(0xFFFF453A))),
-        Triple("about", "Loho OS 4.0 Hakkında", Pair(Icons.Rounded.Info, Color(0xFF8E8E93)))
-    )
-
-    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (activePage != null) IconButton(onClick = { activePage = null }) { Icon(Icons.Rounded.ArrowBack, null, tint = Color.White) }
-                Text(if (activePage == null) "Loho Ayarlar" else categories.first { it.first == activePage }.second, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            }
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
-        }
-
-        if (activePage == null) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                placeholder = { Text("Ayarlarda ara (wifi, geliştirici, ses...)") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
-            )
-            val filtered = if (query.isBlank()) categories else categories.filter { it.second.contains(query, ignoreCase = true) }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(filtered) { (id, title, iconPair) ->
-                    Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable { activePage = id }) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconPair.second), contentAlignment = Alignment.Center) {
-                                Icon(iconPair.first, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                            Icon(Icons.Rounded.ChevronRight, null, tint = Color.Gray)
-                        }
-                    }
-                }
-            }
-        } else {
-            Spacer(Modifier.height(12.dp))
-            Surface(color = Color(0xFF1C1C1E), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    when (activePage) {
-                        "wifi" -> {
-                            WidgetToggleRow("Wi-Fi", isWifiOn) { onWifiToggle() }
-                            Text("Bağlı Ağ: Ev_WiFi_5G (Hız: 866 Mbps)", color = Color(0xFF30D158), fontSize = 13.sp)
-                            Text("Diğer Ağlar: Misafir_Net • Fiber_2.4G", color = Color.Gray, fontSize = 12.sp)
-                        }
-                        "bt" -> {
-                            WidgetToggleRow("Bluetooth", isBtOn) { onBtToggle() }
-                            Text("Cihaz Adı: Infinix GT 30 Pro (Loho OS)", color = Color.Gray, fontSize = 13.sp)
-                        }
-                        "display" -> {
-                            Text("İkon Köşe Yuvarlaklığı: ${iconCornerRadius.toInt()} dp", color = Color.White)
-                            Slider(value = iconCornerRadius, onValueChange = onCornerChange, valueRange = 6f..30f)
-                            Text("Saat Boyutu: ${(fontScale * 100).toInt()}%", color = Color.White)
-                            Slider(value = fontScale, onValueChange = onFontScaleChange, valueRange = 0.7f..1.3f)
-                        }
-                        "sound" -> {
-                            Text("Medya Ses Seviyesi: ${(volumeLevel * 100).toInt()}%", color = Color.White)
-                            Slider(value = volumeLevel, onValueChange = onVolumeChange)
-                        }
-                        "wallpaper" -> {
-                            LazyVerticalGrid(columns = GridCells.Fixed(5), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(100.dp)) {
-                                items((0..9).toList()) { idx ->
-                                    FilterChip(selected = wallpaperPreset == idx, onClick = { onWallpaperPreset(idx) }, label = { Text("T${idx + 1}", fontSize = 11.sp) })
-                                }
-                            }
-                            Text("Karartma: ${(overlayAlpha * 100).toInt()}%", color = Color.White)
-                            Slider(value = overlayAlpha, onValueChange = onOverlayAlpha, valueRange = 0f..0.8f)
-                        }
-                        "privacy" -> {
-                            Text("Kilitli Uygulamalar: $lockedCount • Gizli: $hiddenCount", color = Color.White)
-                            Button(onClick = onResetHidden, modifier = Modifier.fillMaxWidth()) { Text("Tüm Gizli Uygulamaları Göster") }
-                        }
-                        "widgets" -> {
-                            WidgetToggleRow("Saat & Hava Durumu", showClockWidget, onClockToggle)
-                            WidgetToggleRow("Arama Çubuğu", showSearchWidget, onSearchToggle)
-                            WidgetToggleRow("Pil & Sistem Durumu", showBatteryWidget, onBatteryToggle)
-                            WidgetToggleRow("Hızlı Not", showNotesWidget, onNotesToggle)
-                        }
-                        "battery" -> {
-                            Text("Anlık Pil Seviyesi: %$batteryPct", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text("Pil Sağlığı: İyi • Sıcaklık: Normal", color = Color(0xFF30D158), fontSize = 13.sp)
-                        }
-                        "dev" -> {
-                            WidgetToggleRow("Canlı FPS Sayacını Göster", showFpsOverlay, onFpsToggle)
-                            WidgetToggleRow("GPU Hızlandırma", gpuRendering, onGpuToggle)
-                            WidgetToggleRow("USB Hata Ayıklama (Simülasyon)", usbDebugging, onUsbToggle)
-                            Text("Animasyon Ölçeği: $animationScale", color = Color.White, fontSize = 14.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("0x", "0.5x", "1.0x", "1.5x").forEach { s ->
-                                    FilterChip(selected = animationScale == s, onClick = { onAnimationScale(s) }, label = { Text(s) })
-                                }
-                            }
-                        }
-                        "about" -> {
-                            Text("Loho OS 4.0 Ultimate • Bato Apps", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            Text("Sürüm: 4.0.0 • Motor: Kotlin Compose", color = Color.Gray, fontSize = 13.sp)
-                            Button(onClick = onSetDefaultHome, modifier = Modifier.fillMaxWidth()) { Text("Varsayılan Ana Ekran Olarak Seç") }
-                        }
-                    }
-                }
+                LinearProgressIndicator(progress = { if (totalGb > 0) ((totalGb - freeGb).toFloat() / totalGb.toFloat()) else 0.5f }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
             }
         }
     }
@@ -1108,7 +1116,7 @@ private fun shareText(context: Context, text: String) {
     try {
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text)
-        }, "Uygulamayı Paylaş").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, "Paylaş").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {}
 }
 
