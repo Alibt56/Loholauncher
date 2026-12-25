@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -334,5 +335,15 @@ fun LohoClockWidget(
                 }
             }
         }
+    }
+}
+
+// --- 6. ÖZEL İKON ŞEKİLLERİ (Varsayılan / Daire / Damla / Kare) ---
+fun getLohoIconShape(shapeName: String, cornerRadiusDp: Float): Shape {
+    return when (shapeName) {
+        "Daire" -> CircleShape
+        "Damla" -> RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 28.dp, bottomEnd = 6.dp)
+        "Kare" -> RoundedCornerShape(6.dp)
+        else -> RoundedCornerShape(cornerRadiusDp.dp)
     }
 }
