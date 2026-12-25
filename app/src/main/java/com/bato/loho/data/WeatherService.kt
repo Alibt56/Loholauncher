@@ -6,7 +6,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class CityCoord(val name: String, val lat: Double, val lon: Double)
+
 data class WeatherData(
+    val cityName: String = "İstanbul",
     val currentTemp: Int = 11,
     val windSpeed: Int = 12,
     val conditionText: String = "Parçalı Bulutlu",
@@ -14,9 +17,19 @@ data class WeatherData(
 )
 
 object WeatherService {
-    suspend fun fetchIstanbulWeather(): WeatherData = withContext(Dispatchers.IO) {
+    val cities = listOf(
+        CityCoord("İstanbul", 40.90, 29.19),
+        CityCoord("Ankara", 39.93, 32.85),
+        CityCoord("İzmir", 38.42, 27.14),
+        CityCoord("Bursa", 40.18, 29.06),
+        CityCoord("Antalya", 36.89, 30.71),
+        CityCoord("Trabzon", 41.00, 39.72),
+        CityCoord("Diyarbakır", 37.91, 40.23)
+    )
+
+    suspend fun fetchWeather(city: CityCoord = cities.first()): WeatherData = withContext(Dispatchers.IO) {
         try {
-            val url = URL("https://api.open-meteo.com/v1/forecast?latitude=40.90&longitude=29.19&current_weather=true&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5")
+            val url = URL("https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current_weather=true&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5")
             val conn = url.openConnection() as HttpURLConnection
             conn.connectTimeout = 5000
             conn.readTimeout = 5000
@@ -44,12 +57,14 @@ object WeatherService {
             val list = mutableListOf<Pair<String, String>>()
             for (i in 0 until times.length()) {
                 val date = times.getString(i).substring(5)
-                val range = "${maxs.getDouble(i).toInt()}° /${mins.getDouble(i).toInt()}°"
+                val range = "${maxs.getDouble(i).toInt()}° / ${mins.getDouble(i).toInt()}°"
                 list.add(date to range)
             }
-            WeatherData(temp, wind, cond, list)
+            WeatherData(city.name, temp, wind, cond, list)
         } catch (_: Exception) {
-            WeatherData()
+            WeatherData(cityName = city.name)
         }
     }
+
+    suspend fun fetchIstanbulWeather(): WeatherData = fetchWeather(cities.first())
 }
