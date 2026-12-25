@@ -16,6 +16,7 @@ data class SavedHomeItem(
 class LohoStorage(context: Context) {
     private val prefs = context.getSharedPreferences("loho_os_prefs", Context.MODE_PRIVATE)
 
+    // --- TEMEL & GÖRSEL AYARLAR ---
     var iconCornerRadius: Float
         get() = prefs.getFloat("icon_corner", 16f)
         set(value) = prefs.edit().putFloat("icon_corner", value).apply()
@@ -64,6 +65,66 @@ class LohoStorage(context: Context) {
         get() = prefs.getBoolean("show_fps", false)
         set(value) = prefs.edit().putBoolean("show_fps", value).apply()
 
+    // --- MODÜL A: XOS KİŞİSELLEŞTİRME, ROZET & DURUM ÇUBUĞU ---
+    var accentColorHex: Long
+        get() = prefs.getLong("accent_color", 0xFF0A84FFL)
+        set(value) = prefs.edit().putLong("accent_color", value).apply()
+
+    var badgeStyle: String // "Sayı", "Nokta", "Kapalı"
+        get() = prefs.getString("badge_style", "Sayı") ?: "Sayı"
+        set(value) = prefs.edit().putString("badge_style", value).apply()
+
+    var badgeColorHex: Long
+        get() = prefs.getLong("badge_color", 0xFFFF3B30L)
+        set(value) = prefs.edit().putLong("badge_color", value).apply()
+
+    var showNetSpeed: Boolean
+        get() = prefs.getBoolean("show_net_speed", false)
+        set(value) = prefs.edit().putBoolean("show_net_speed", value).apply()
+
+    // --- MODÜL B: ÖZEL İŞLEVLER (AKILLI PANEL, KENAR IŞIĞI, SIFIR EKRAN) ---
+    var smartPanelEnabled: Boolean
+        get() = prefs.getBoolean("smart_panel_enabled", true)
+        set(value) = prefs.edit().putBoolean("smart_panel_enabled", value).apply()
+
+    var smartPanelSide: String // "Sağ", "Sol"
+        get() = prefs.getString("smart_panel_side", "Sağ") ?: "Sağ"
+        set(value) = prefs.edit().putString("smart_panel_side", value).apply()
+
+    var edgeLightingEnabled: Boolean
+        get() = prefs.getBoolean("edge_lighting_enabled", true)
+        set(value) = prefs.edit().putBoolean("edge_lighting_enabled", value).apply()
+
+    var edgeLightingColorHex: Long
+        get() = prefs.getLong("edge_lighting_color", 0xFF0A84FFL)
+        set(value) = prefs.edit().putLong("edge_lighting_color", value).apply()
+
+    var zeroScreenEnabled: Boolean
+        get() = prefs.getBoolean("zero_screen_enabled", true)
+        set(value) = prefs.edit().putBoolean("zero_screen_enabled", value).apply()
+
+    // --- MODÜL C: HAREKETLER & MASAÜSTÜ KİLİDİ ---
+    var lockDesktop: Boolean
+        get() = prefs.getBoolean("lock_desktop", false)
+        set(value) = prefs.edit().putBoolean("lock_desktop", value).apply()
+
+    var doubleTapAction: String // "Yok", "Arama", "Bildirimler", "Hızlı Panel", "AOD", "Fener"
+        get() = prefs.getString("double_tap_action", "Arama") ?: "Arama"
+        set(value) = prefs.edit().putString("double_tap_action", value).apply()
+
+    var swipeUpAction: String // "Çekmece", "Arama", "Bildirimler", "Hızlı Panel"
+        get() = prefs.getString("swipe_up_action", "Çekmece") ?: "Çekmece"
+        set(value) = prefs.edit().putString("swipe_up_action", value).apply()
+
+    var swipeDownAction: String // "Arama", "Bildirimler", "Hızlı Panel", "Çekmece"
+        get() = prefs.getString("swipe_down_action", "Arama") ?: "Arama"
+        set(value) = prefs.edit().putString("swipe_down_action", value).apply()
+
+    var folderGridCols: Int
+        get() = prefs.getInt("folder_grid_cols", 3)
+        set(value) = prefs.edit().putInt("folder_grid_cols", value).apply()
+
+    // --- GİZLİLİK & LİSTELER ---
     var lockedApps: Set<String>
         get() = prefs.getStringSet("locked_apps", emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet("locked_apps", value).apply()
@@ -72,7 +133,6 @@ class LohoStorage(context: Context) {
         get() = prefs.getStringSet("hidden_apps", emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet("hidden_apps", value).apply()
 
-    // Özelleştirilebilir Alt Dock (4 slot: paket adı veya varsayılan sistem anahtarı)
     fun saveDockSlots(slots: List<String>) {
         prefs.edit().putString("dock_slots_json", JSONArray(slots).toString()).apply()
     }
@@ -85,12 +145,9 @@ class LohoStorage(context: Context) {
             val list = mutableListOf<String>()
             for (i in 0 until arr.length()) list.add(arr.getString(i))
             if (list.size == 4) list else defaultSlots
-        } catch (_: Exception) {
-            defaultSlots
-        }
+        } catch (_: Exception) { defaultSlots }
     }
 
-    // Uygulama Yeniden Adlandırma
     fun saveCustomLabels(map: Map<String, String>) {
         val obj = JSONObject()
         map.forEach { (k, v) -> obj.put(k, v) }
@@ -108,9 +165,7 @@ class LohoStorage(context: Context) {
                 map[k] = obj.getString(k)
             }
             map
-        } catch (_: Exception) {
-            emptyMap()
-        }
+        } catch (_: Exception) { emptyMap() }
     }
 
     fun saveHomeItems(items: List<SavedHomeItem>) {
@@ -153,9 +208,7 @@ class LohoStorage(context: Context) {
                 )
             }
             result
-        } catch (_: Exception) {
-            emptyList()
-        }
+        } catch (_: Exception) { emptyList() }
     }
 
     fun exportBackupJson(): String {
@@ -170,6 +223,13 @@ class LohoStorage(context: Context) {
         obj.put("page_transition", pageTransition)
         obj.put("clock_style", clockStyle)
         obj.put("theme_mode", themeMode)
+        obj.put("accent_color", accentColorHex)
+        obj.put("badge_style", badgeStyle)
+        obj.put("badge_color", badgeColorHex)
+        obj.put("smart_panel_enabled", smartPanelEnabled)
+        obj.put("edge_lighting_enabled", edgeLightingEnabled)
+        obj.put("zero_screen_enabled", zeroScreenEnabled)
+        obj.put("lock_desktop", lockDesktop)
         obj.put("home_items_json", prefs.getString("home_items_json", "[]"))
         obj.put("dock_slots_json", prefs.getString("dock_slots_json", "[]"))
         obj.put("custom_labels_json", prefs.getString("custom_labels_json", "{}"))
@@ -189,6 +249,13 @@ class LohoStorage(context: Context) {
             pageTransition = obj.optString("page_transition", "Varsayılan")
             clockStyle = obj.optInt("clock_style", 0)
             themeMode = obj.optString("theme_mode", "Koyu")
+            accentColorHex = obj.optLong("accent_color", 0xFF0A84FFL)
+            badgeStyle = obj.optString("badge_style", "Sayı")
+            badgeColorHex = obj.optLong("badge_color", 0xFFFF3B30L)
+            smartPanelEnabled = obj.optBoolean("smart_panel_enabled", true)
+            edgeLightingEnabled = obj.optBoolean("edge_lighting_enabled", true)
+            zeroScreenEnabled = obj.optBoolean("zero_screen_enabled", true)
+            lockDesktop = obj.optBoolean("lock_desktop", false)
             val homeRaw = obj.optString("home_items_json", "")
             if (homeRaw.isNotBlank()) prefs.edit().putString("home_items_json", homeRaw).apply()
             val dockRaw = obj.optString("dock_slots_json", "")
@@ -196,8 +263,6 @@ class LohoStorage(context: Context) {
             val lblRaw = obj.optString("custom_labels_json", "")
             if (lblRaw.isNotBlank()) prefs.edit().putString("custom_labels_json", lblRaw).apply()
             true
-        } catch (_: Exception) {
-            false
-        }
+        } catch (_: Exception) { false }
     }
 }
