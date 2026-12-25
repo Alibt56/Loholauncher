@@ -24,6 +24,10 @@ class LohoStorage(context: Context) {
         get() = prefs.getFloat("icon_size", 54f)
         set(value) = prefs.edit().putFloat("icon_size", value).apply()
 
+    var iconShape: String
+        get() = prefs.getString("icon_shape", "Varsayılan") ?: "Varsayılan"
+        set(value) = prefs.edit().putString("icon_shape", value).apply()
+
     var hideLabels: Boolean
         get() = prefs.getBoolean("hide_labels", false)
         set(value) = prefs.edit().putBoolean("hide_labels", value).apply()
@@ -67,6 +71,47 @@ class LohoStorage(context: Context) {
     var hiddenApps: Set<String>
         get() = prefs.getStringSet("hidden_apps", emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet("hidden_apps", value).apply()
+
+    // Özelleştirilebilir Alt Dock (4 slot: paket adı veya varsayılan sistem anahtarı)
+    fun saveDockSlots(slots: List<String>) {
+        prefs.edit().putString("dock_slots_json", JSONArray(slots).toString()).apply()
+    }
+
+    fun loadDockSlots(): List<String> {
+        val defaultSlots = listOf("builtin:dial", "builtin:msg", "builtin:drawer", "builtin:calc")
+        val raw = prefs.getString("dock_slots_json", null) ?: return defaultSlots
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) list.add(arr.getString(i))
+            if (list.size == 4) list else defaultSlots
+        } catch (_: Exception) {
+            defaultSlots
+        }
+    }
+
+    // Uygulama Yeniden Adlandırma
+    fun saveCustomLabels(map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString("custom_labels_json", obj.toString()).apply()
+    }
+
+    fun loadCustomLabels(): Map<String, String> {
+        val raw = prefs.getString("custom_labels_json", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = obj.getString(k)
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
 
     fun saveHomeItems(items: List<SavedHomeItem>) {
         val arr = JSONArray()
@@ -117,6 +162,7 @@ class LohoStorage(context: Context) {
         val obj = JSONObject()
         obj.put("icon_corner", iconCornerRadius)
         obj.put("icon_size", iconSizeDp)
+        obj.put("icon_shape", iconShape)
         obj.put("grid_cols", gridColumns)
         obj.put("wallpaper_preset", wallpaperPreset)
         obj.put("overlay_alpha", overlayAlpha)
@@ -125,6 +171,8 @@ class LohoStorage(context: Context) {
         obj.put("clock_style", clockStyle)
         obj.put("theme_mode", themeMode)
         obj.put("home_items_json", prefs.getString("home_items_json", "[]"))
+        obj.put("dock_slots_json", prefs.getString("dock_slots_json", "[]"))
+        obj.put("custom_labels_json", prefs.getString("custom_labels_json", "{}"))
         return obj.toString(2)
     }
 
@@ -133,6 +181,7 @@ class LohoStorage(context: Context) {
             val obj = JSONObject(json)
             iconCornerRadius = obj.optDouble("icon_corner", 16.0).toFloat()
             iconSizeDp = obj.optDouble("icon_size", 54.0).toFloat()
+            iconShape = obj.optString("icon_shape", "Varsayılan")
             gridColumns = obj.optInt("grid_cols", 4)
             wallpaperPreset = obj.optInt("wallpaper_preset", 0)
             overlayAlpha = obj.optDouble("overlay_alpha", 0.2).toFloat()
@@ -142,6 +191,10 @@ class LohoStorage(context: Context) {
             themeMode = obj.optString("theme_mode", "Koyu")
             val homeRaw = obj.optString("home_items_json", "")
             if (homeRaw.isNotBlank()) prefs.edit().putString("home_items_json", homeRaw).apply()
+            val dockRaw = obj.optString("dock_slots_json", "")
+            if (dockRaw.isNotBlank()) prefs.edit().putString("dock_slots_json", dockRaw).apply()
+            val lblRaw = obj.optString("custom_labels_json", "")
+            if (lblRaw.isNotBlank()) prefs.edit().putString("custom_labels_json", lblRaw).apply()
             true
         } catch (_: Exception) {
             false
