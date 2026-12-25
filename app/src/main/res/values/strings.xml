@@ -1,1 +1,7 @@
-
+<resources>
+    <string name="app_name">Loho Launcher</string>
+    <string name="settings_title">Loho Settings</string>
+    <string name="search_apps">Search apps...</string>
+    <string name="aod_hint">Tap to wake</string>
+    <string name="game_mode">Game Mode</string>
+</resources>
