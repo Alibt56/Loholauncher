@@ -23,6 +23,8 @@ object NotificationRepository {
     private val _badgeCounts = MutableStateFlow(initialBadges)
     val badgeCounts = _badgeCounts.asStateFlow()
 
+    var activeService: LohoNotificationListener? = null
+
     fun update(sbns: Array<StatusBarNotification>?) {
         val list = sbns?.mapNotNull { sbn ->
             val extras = sbn.notification.extras
@@ -40,12 +42,30 @@ object NotificationRepository {
         _notifications.value = list
         _badgeCounts.value = list.groupingBy { it.packageName }.eachCount()
     }
+
+    fun dismissNotification(key: String) {
+        try {
+            activeService?.cancelNotification(key)
+        } catch (_: Exception) {}
+    }
+
+    fun clearAllNotifications() {
+        try {
+            activeService?.cancelAllNotifications()
+        } catch (_: Exception) {}
+    }
 }
 
 class LohoNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
+        NotificationRepository.activeService = this
         NotificationRepository.update(activeNotifications)
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        NotificationRepository.activeService = null
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
