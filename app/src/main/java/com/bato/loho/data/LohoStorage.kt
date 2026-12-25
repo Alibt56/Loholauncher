@@ -4,12 +4,29 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class SavedHomeItem(
+    val id: String,
+    val title: String,
+    val packageName: String? = null,
+    val isFolder: Boolean = false,
+    val folderApps: List<String> = emptyList(),
+    val pageIndex: Int = 0
+)
+
 class LohoStorage(context: Context) {
     private val prefs = context.getSharedPreferences("loho_os_prefs", Context.MODE_PRIVATE)
 
     var iconCornerRadius: Float
         get() = prefs.getFloat("icon_corner", 16f)
         set(value) = prefs.edit().putFloat("icon_corner", value).apply()
+
+    var iconSizeDp: Float
+        get() = prefs.getFloat("icon_size", 54f)
+        set(value) = prefs.edit().putFloat("icon_size", value).apply()
+
+    var hideLabels: Boolean
+        get() = prefs.getBoolean("hide_labels", false)
+        set(value) = prefs.edit().putBoolean("hide_labels", value).apply()
 
     var gridColumns: Int
         get() = prefs.getInt("grid_cols", 4)
@@ -31,6 +48,14 @@ class LohoStorage(context: Context) {
         get() = prefs.getString("page_transition", "Varsayılan") ?: "Varsayılan"
         set(value) = prefs.edit().putString("page_transition", value).apply()
 
+    var clockStyle: Int
+        get() = prefs.getInt("clock_style", 0)
+        set(value) = prefs.edit().putInt("clock_style", value).apply()
+
+    var themeMode: String
+        get() = prefs.getString("theme_mode", "Koyu") ?: "Koyu"
+        set(value) = prefs.edit().putString("theme_mode", value).apply()
+
     var showFpsOverlay: Boolean
         get() = prefs.getBoolean("show_fps", false)
         set(value) = prefs.edit().putBoolean("show_fps", value).apply()
@@ -43,16 +68,63 @@ class LohoStorage(context: Context) {
         get() = prefs.getStringSet("hidden_apps", emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet("hidden_apps", value).apply()
 
+    fun saveHomeItems(items: List<SavedHomeItem>) {
+        val arr = JSONArray()
+        items.forEach { item ->
+            val obj = JSONObject()
+            obj.put("id", item.id)
+            obj.put("title", item.title)
+            obj.put("packageName", item.packageName ?: "")
+            obj.put("isFolder", item.isFolder)
+            obj.put("pageIndex", item.pageIndex)
+            obj.put("folderApps", JSONArray(item.folderApps))
+            arr.put(obj)
+        }
+        prefs.edit().putString("home_items_json", arr.toString()).apply()
+    }
+
+    fun loadHomeItems(): List<SavedHomeItem> {
+        val raw = prefs.getString("home_items_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<SavedHomeItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val pkg = obj.optString("packageName", "").ifBlank { null }
+                val fArr = obj.optJSONArray("folderApps")
+                val fApps = mutableListOf<String>()
+                if (fArr != null) {
+                    for (j in 0 until fArr.length()) fApps.add(fArr.getString(j))
+                }
+                result.add(
+                    SavedHomeItem(
+                        id = obj.getString("id"),
+                        title = obj.getString("title"),
+                        packageName = pkg,
+                        isFolder = obj.optBoolean("isFolder", false),
+                        folderApps = fApps,
+                        pageIndex = obj.optInt("pageIndex", 0)
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun exportBackupJson(): String {
         val obj = JSONObject()
         obj.put("icon_corner", iconCornerRadius)
+        obj.put("icon_size", iconSizeDp)
         obj.put("grid_cols", gridColumns)
         obj.put("wallpaper_preset", wallpaperPreset)
         obj.put("overlay_alpha", overlayAlpha)
         obj.put("font_scale", fontScale)
         obj.put("page_transition", pageTransition)
-        obj.put("locked_apps", JSONArray(lockedApps.toList()))
-        obj.put("hidden_apps", JSONArray(hiddenApps.toList()))
+        obj.put("clock_style", clockStyle)
+        obj.put("theme_mode", themeMode)
+        obj.put("home_items_json", prefs.getString("home_items_json", "[]"))
         return obj.toString(2)
     }
 
@@ -60,11 +132,16 @@ class LohoStorage(context: Context) {
         return try {
             val obj = JSONObject(json)
             iconCornerRadius = obj.optDouble("icon_corner", 16.0).toFloat()
+            iconSizeDp = obj.optDouble("icon_size", 54.0).toFloat()
             gridColumns = obj.optInt("grid_cols", 4)
             wallpaperPreset = obj.optInt("wallpaper_preset", 0)
             overlayAlpha = obj.optDouble("overlay_alpha", 0.2).toFloat()
             fontScale = obj.optDouble("font_scale", 1.0).toFloat()
             pageTransition = obj.optString("page_transition", "Varsayılan")
+            clockStyle = obj.optInt("clock_style", 0)
+            themeMode = obj.optString("theme_mode", "Koyu")
+            val homeRaw = obj.optString("home_items_json", "")
+            if (homeRaw.isNotBlank()) prefs.edit().putString("home_items_json", homeRaw).apply()
             true
         } catch (_: Exception) {
             false
