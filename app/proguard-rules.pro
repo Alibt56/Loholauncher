@@ -1,0 +1,3 @@
+-keep class com.bato.loho.service.** { *; }
+-keep class com.bato.loho.data.** { *; }
+-dontwarn kotlin.Metadata
