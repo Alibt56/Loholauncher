@@ -1,5 +1,7 @@
 package com.bato.loho
 
+import com.bato.loho.ui.LohoAodScreen
+import com.bato.loho.ui.LohoGameModePanel
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
