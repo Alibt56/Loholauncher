@@ -1,7 +1,5 @@
 package com.bato.loho
 
-import com.bato.loho.ui.LohoAodScreen
-import com.bato.loho.ui.LohoGameModePanel
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
@@ -78,6 +76,8 @@ import com.bato.loho.data.WeatherData
 import com.bato.loho.data.WeatherService
 import com.bato.loho.service.LohoAlarmScheduler
 import com.bato.loho.service.NotificationRepository
+import com.bato.loho.ui.LohoAodScreen
+import com.bato.loho.ui.LohoGameModePanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -127,7 +127,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
     val configuration = LocalConfiguration.current
     val screenWidthPx = with(LocalDensity.current) { configuration.screenWidthDp.dp.toPx() }
 
-    // Galeriden Sistem Duvar Kağıdı Seçici
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             try {
@@ -168,8 +167,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
 
     var showClockWidget by remember { mutableStateOf(true) }
     var showSearchWidget by remember { mutableStateOf(true) }
-    var showBatteryWidget by remember { mutableStateOf(true) }
-    var showNotesWidget by remember { mutableStateOf(false) }
 
     var iconCornerRadius by remember { mutableStateOf(storage.iconCornerRadius) }
     var gridColumns by remember { mutableStateOf(storage.gridColumns) }
@@ -186,6 +183,8 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             QuickTileData("data", "Mobil Veri", Icons.Rounded.NetworkCell, Color(0xFF30D158)),
             QuickTileData("airplane", "Uçak Modu", Icons.Rounded.AirplanemodeActive, Color(0xFFFF9F0A)),
             QuickTileData("flash", "Fener", Icons.Rounded.FlashlightOn, Color(0xFFFFD60A)),
+            QuickTileData("game", "Oyun Modu", Icons.Rounded.SportsEsports, Color(0xFF0A84FF)),
+            QuickTileData("aod", "AOD Ekran", Icons.Rounded.NightlightRound, Color(0xFF5E5CE6)),
             QuickTileData("dnd", "Rahatsız Etme", Icons.Rounded.Bedtime, Color(0xFF5E5CE6)),
             QuickTileData("rotate", "Döndürme", Icons.Rounded.ScreenRotation, Color(0xFF0A84FF)),
             QuickTileData("location", "Konum", Icons.Rounded.LocationOn, Color(0xFF30D158)),
@@ -346,7 +345,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                         if (page == 0) {
                             item { LohoCustomIcon("Ayarlar", Icons.Rounded.Settings, listOf(Color(0xFF636366), Color(0xFF3A3A3C)), iconCornerRadius.dp) { showSettings = true } }
                             item { LohoCustomIcon("Dosyalar", Icons.Rounded.FolderOpen, listOf(Color(0xFFFF9F0A), Color(0xFFFF6B00)), iconCornerRadius.dp) { activeBuiltInApp = "files" } }
-                            item { LohoCustomIcon("Saat", Icons.Rounded.AccessAlarms, listOf(Color(0xFF0A84FF), Color(0xFF0040DD)), iconCornerRadius.dp) { activeBuiltInApp = "clock" } }
+                            item { LohoCustomIcon("Oyun Modu", Icons.Rounded.SportsEsports, listOf(Color(0xFF0A84FF), Color(0xFF0040DD)), iconCornerRadius.dp) { activeBuiltInApp = "game" } }
                             item { LohoCustomIcon("Widget+", Icons.Rounded.Widgets, listOf(Color(0xFF5856D6), Color(0xFF3634A3)), iconCornerRadius.dp) { showPageEditor = true } }
                         }
 
@@ -458,16 +457,18 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             }
         }
 
-        // 4. Dahili Loho Sistem Uygulamaları (Gerçek Alarm + Canlı Hava Durumu)
+        // 4. Dahili Loho Sistem Uygulamaları + AOD & Oyun Modu
         when (activeBuiltInApp) {
             "clock" -> LohoClockApp(context, currentHour, currentMin) { activeBuiltInApp = null }
             "calendar" -> LohoCalendarApp(currentDateShort) { activeBuiltInApp = null }
             "weather" -> LohoWeatherApp(weatherData) { activeBuiltInApp = null }
             "calc" -> LohoCalculatorApp { activeBuiltInApp = null }
             "files" -> LohoFileManagerApp(context) { activeBuiltInApp = null }
+            "aod" -> LohoAodScreen(currentHour, currentMin, currentDateShort, batteryPct, liveNotifications.size) { activeBuiltInApp = null }
+            "game" -> LohoGameModePanel(context, batteryPct) { activeBuiltInApp = null }
         }
 
-        // 5. Akıllı Uygulama Çekmecesi (Kategoriler + A-Z Hızlı Kaydırma)
+        // 5. Akıllı Uygulama Çekmecesi
         AnimatedVisibility(visible = showDrawer, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             LohoAppDrawer(
                 apps = installedApps.filter { it.packageName !in hiddenApps }, cornerRadius = iconCornerRadius,
@@ -481,17 +482,21 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // 6. Hızlı Erişim Paneli (Gerçek Ekran Parlaklığı)
+        // 6. Hızlı Erişim Paneli (AOD + Oyun Modu + Gerçek Parlaklık)
         AnimatedVisibility(visible = showControlCenter, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             LohoControlCenter(
                 allTiles = allQuickTiles, visibleTileIds = visibleTileIds, tileStates = tileStates,
                 brightness = brightnessLevel, volume = volumeLevel,
                 onToggleVisible = { id -> visibleTileIds = if (id in visibleTileIds) visibleTileIds - id else visibleTileIds + id },
                 onTileClick = { id ->
-                    if (id == "flash") tileStates = tileStates + (id to toggleFlashlight(context, tileStates[id] != true))
-                    else if (id == "calc") { showControlCenter = false; activeBuiltInApp = "calc" }
-                    else if (id == "wifi") openIntentSafe(context, Intent(Settings.ACTION_WIFI_SETTINGS))
-                    else tileStates = tileStates + (id to (tileStates[id] != true))
+                    when (id) {
+                        "flash" -> tileStates = tileStates + (id to toggleFlashlight(context, tileStates[id] != true))
+                        "calc" -> { showControlCenter = false; activeBuiltInApp = "calc" }
+                        "aod" -> { showControlCenter = false; activeBuiltInApp = "aod" }
+                        "game" -> { showControlCenter = false; activeBuiltInApp = "game" }
+                        "wifi" -> openIntentSafe(context, Intent(Settings.ACTION_WIFI_SETTINGS))
+                        else -> tileStates = tileStates + (id to (tileStates[id] != true))
+                    }
                 },
                 onBrightnessChange = { level ->
                     brightnessLevel = level
@@ -536,7 +541,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             }
         }
 
-        // 8. Loho Ayarlar (Galeriden Duvar Kağıdı + Yedekleme)
+        // 8. Loho Ayarlar
         if (showSettings) {
             LohoSettingsScreen(
                 iconCornerRadius = iconCornerRadius, onCornerChange = { iconCornerRadius = it; storage.iconCornerRadius = it },
@@ -642,7 +647,7 @@ fun LohoSettingsScreen(
         Triple("privacy", "Parmak İzi Kilidi & Gizlilik", Pair(Icons.Rounded.Fingerprint, Color(0xFFBF5AF2))),
         Triple("backup", "Yedekleme & Geri Yükleme", Pair(Icons.Rounded.Backup, Color(0xFFFF9F0A))),
         Triple("dev", "Geliştirici Seçenekleri", Pair(Icons.Rounded.DeveloperMode, Color(0xFFFF453A))),
-        Triple("about", "Loho OS 5.0 (Faz 3)", Pair(Icons.Rounded.Info, Color(0xFF8E8E93)))
+        Triple("about", "Loho OS 5.0 Final", Pair(Icons.Rounded.Info, Color(0xFF8E8E93)))
     )
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
@@ -702,12 +707,10 @@ fun LohoSettingsScreen(
                             Text("Parmak İzi ile Kilitli: $lockedCount • Gizli: $hiddenCount", color = Color.White)
                             Button(onClick = onResetHidden, modifier = Modifier.fillMaxWidth()) { Text("Tüm Gizli Uygulamaları Göster") }
                         }
-                        "backup" -> {
-                            Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) { Text("Yedeği Dışa Aktar (.loho JSON)") }
-                        }
+                        "backup" -> Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) { Text("Yedeği Dışa Aktar (.loho JSON)") }
                         "dev" -> WidgetToggleRow("Canlı FPS Sayacı", showFpsOverlay, onFpsToggle)
                         "about" -> {
-                            Text("Loho OS 5.0 (Faz 3) • Bato Apps", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text("Loho OS 5.0 Final • Bato Apps", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             Button(onClick = onSetDefaultHome, modifier = Modifier.fillMaxWidth()) { Text("Varsayılan Ana Ekran Olarak Seç") }
                         }
                     }
@@ -820,7 +823,6 @@ fun LohoAppDrawer(
                     }
                 }
             }
-            // Sağ Kenar A-Z Hızlı İndeks
             LazyColumn(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(22.dp).padding(start = 4.dp)) {
                 item { Text("★", color = if (selectedLetter == null) Color(0xFF0A84FF) else Color.Gray, fontSize = 11.sp, modifier = Modifier.clickable { selectedLetter = null }.padding(vertical = 2.dp)) }
                 items(('A'..'Z').map { it.toString() }) { ch ->
