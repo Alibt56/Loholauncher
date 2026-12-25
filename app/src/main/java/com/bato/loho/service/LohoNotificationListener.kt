@@ -15,10 +15,12 @@ data class LiveNotification(
 )
 
 object NotificationRepository {
-    private val _notifications = MutableStateFlow<List<LiveNotification>>(emptyList())
+    private val initialNotifications: List<LiveNotification> = emptyList()
+    private val _notifications = MutableStateFlow(initialNotifications)
     val notifications = _notifications.asStateFlow()
 
-    private val _badgeCounts = MutableStateFlow>(emptyMap())
+    private val initialBadges: Map<String, Int> = emptyMap()
+    private val _badgeCounts = MutableStateFlow(initialBadges)
     val badgeCounts = _badgeCounts.asStateFlow()
 
     fun update(sbns: Array<StatusBarNotification>?) {
