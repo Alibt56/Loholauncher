@@ -170,10 +170,9 @@ fun LohoClockAppV2(context: Context, hour: String, min: String, onClose: () -> U
                 Spacer(Modifier.height(30.dp))
                 Text(String.format("%02d:%02d", m, s), color = Color(0xFF64D2FF), fontSize = 68.sp, fontWeight = FontWeight.Thin, modifier = Modifier.align(Alignment.CenterHorizontally))
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, horizontalArrangement2 = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     listOf(60 to "1 dk", 300 to "5 dk", 600 to "10 dk").forEach { (sec, lbl) ->
                         FilterChip(selected = timerSec == sec, onClick = { timerRunning = false; timerSec = sec }, label = { Text(lbl) })
-                        Spacer(Modifier.width(6.dp))
                     }
                 }
                 Spacer(Modifier.height(16.dp))
