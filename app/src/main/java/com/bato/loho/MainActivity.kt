@@ -1,6 +1,8 @@
 package com.bato.loho
 
+import android.app.Activity
 import android.app.WallpaperManager
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -76,10 +78,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.bato.loho.data.LohoIconPackManager
 import com.bato.loho.data.LohoStorage
 import com.bato.loho.data.SavedHomeItem
 import com.bato.loho.data.WeatherData
 import com.bato.loho.data.WeatherService
+import com.bato.loho.service.LohoAccessibilityService
+import com.bato.loho.service.LohoRealWidgetCard
+import com.bato.loho.service.LohoWidgetManager
 import com.bato.loho.service.NotificationRepository
 import com.bato.loho.ui.LohoAnimatedPageIndicator
 import com.bato.loho.ui.LohoAodScreen
@@ -93,6 +99,7 @@ import com.bato.loho.ui.LohoFolderMiniPreview
 import com.bato.loho.ui.LohoGameModePanel
 import com.bato.loho.ui.LohoMediaControlBar
 import com.bato.loho.ui.LohoNotificationCenterPanel
+import com.bato.loho.ui.LohoOnboardingScreen
 import com.bato.loho.ui.LohoSettingsV2Screen
 import com.bato.loho.ui.LohoSmartPanelOverlay
 import com.bato.loho.ui.LohoSpringBox
@@ -138,9 +145,7 @@ class MainActivity : FragmentActivity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        // Ana ekranda geri tuşu uygulamayı kapatmasın
-    }
+    override fun onBackPressed() {}
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -149,8 +154,44 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val storage = remember { LohoStorage(context) }
+    val widgetManager = remember { LohoWidgetManager(context) }
     val configuration = LocalConfiguration.current
     val screenWidthPx = with(LocalDensity.current) { configuration.screenWidthDp.dp.toPx() }
+
+    DisposableEffect(widgetManager) {
+        widgetManager.startListening()
+        onDispose { widgetManager.stopListening() }
+    }
+
+    // Loho 8.0 Durumları
+    var onboardingDone by remember { mutableStateOf(storage.onboardingDone) }
+    var iconPackPkg by remember { mutableStateOf(storage.iconPackPkg) }
+    var drawerHorizontal by remember { mutableStateOf(storage.drawerHorizontal) }
+    var widgetIds by remember { mutableStateOf(storage.savedWidgetIds.mapNotNull { it.toIntOrNull() }) }
+    var showWidgetPicker by remember { mutableStateOf(false) }
+    var pendingWidgetId by remember { mutableStateOf<Int?>(null) }
+
+    val widgetBindLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val id = pendingWidgetId
+        if (res.resultCode == Activity.RESULT_OK && id != null) {
+            val updated = (widgetIds + id).distinct()
+            widgetIds = updated
+            storage.savedWidgetIds = updated.map { it.toString() }.toSet()
+            Toast.makeText(context, "Widget ana ekrana eklendi!", Toast.LENGTH_SHORT).show()
+        } else if (id != null) {
+            widgetManager.deleteWidgetId(id)
+        }
+        pendingWidgetId = null
+    }
+
+    val exportFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(storage.exportBackupJson().toByteArray()) }
+                Toast.makeText(context, "Yedek .loho dosyası olarak kaydedildi!", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) { Toast.makeText(context, "Kaydetme hatası", Toast.LENGTH_SHORT).show() }
+        }
+    }
 
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -163,9 +204,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                         Toast.makeText(context, "Duvar kağıdı uygulandı!", Toast.LENGTH_SHORT).show()
                     }
                 }
-            } catch (_: Exception) {
-                Toast.makeText(context, "Duvar kağıdı uygulanamadı", Toast.LENGTH_SHORT).show()
-            }
+            } catch (_: Exception) { Toast.makeText(context, "Duvar kağıdı uygulanamadı", Toast.LENGTH_SHORT).show() }
         }
     }
 
@@ -200,7 +239,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
     var showClockWidget by remember { mutableStateOf(true) }
     var showSearchWidget by remember { mutableStateOf(true) }
 
-    // Modül A, B, C Ayarları
     var iconCornerRadius by remember { mutableStateOf(storage.iconCornerRadius) }
     var iconSizeDp by remember { mutableStateOf(storage.iconSizeDp) }
     var iconShapeName by remember { mutableStateOf(storage.iconShape) }
@@ -229,15 +267,30 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
     var swipeDownAction by remember { mutableStateOf(storage.swipeDownAction) }
 
     fun syncAdvancedSettings() {
-        smartPanelEnabled = storage.smartPanelEnabled
-        smartPanelSide = storage.smartPanelSide
-        edgeLightingEnabled = storage.edgeLightingEnabled
-        edgeLightingColorHex = storage.edgeLightingColorHex
-        zeroScreenEnabled = storage.zeroScreenEnabled
-        lockDesktop = storage.lockDesktop
-        doubleTapAction = storage.doubleTapAction
-        swipeUpAction = storage.swipeUpAction
-        swipeDownAction = storage.swipeDownAction
+        smartPanelEnabled = storage.smartPanelEnabled; smartPanelSide = storage.smartPanelSide
+        edgeLightingEnabled = storage.edgeLightingEnabled; edgeLightingColorHex = storage.edgeLightingColorHex
+        zeroScreenEnabled = storage.zeroScreenEnabled; lockDesktop = storage.lockDesktop
+        drawerHorizontal = storage.drawerHorizontal; doubleTapAction = storage.doubleTapAction
+        swipeUpAction = storage.swipeUpAction; swipeDownAction = storage.swipeDownAction
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (storage.importBackupJson(json)) {
+                    iconCornerRadius = storage.iconCornerRadius; iconSizeDp = storage.iconSizeDp
+                    iconShapeName = storage.iconShape; iconPackPkg = storage.iconPackPkg
+                    gridColumns = storage.gridColumns; wallpaperPreset = storage.wallpaperPreset
+                    overlayAlpha = storage.overlayAlpha; pageTransition = storage.pageTransition
+                    clockStyle = storage.clockStyle; themeMode = storage.themeMode
+                    accentColorHex = storage.accentColorHex; badgeStyle = storage.badgeStyle
+                    badgeColorHex = storage.badgeColorHex; dockSlots = storage.loadDockSlots()
+                    customLabels = storage.loadCustomLabels(); syncAdvancedSettings()
+                    Toast.makeText(context, "Yedek dosyadan geri yüklendi!", Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(context, "Geçersiz .loho dosyası", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) { Toast.makeText(context, "Dosya okunamadı", Toast.LENGTH_SHORT).show() }
+        }
     }
 
     val themeColors = remember(themeMode) { getLohoThemeColors(themeMode) }
@@ -248,9 +301,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
 
     fun updateAndSaveHomeItems(newItems: List<HomeItem>) {
         homeItems = newItems
-        storage.saveHomeItems(newItems.map {
-            SavedHomeItem(it.id, it.title, it.packageName, it.isFolder, it.folderApps, it.pageIndex)
-        })
+        storage.saveHomeItems(newItems.map { SavedHomeItem(it.id, it.title, it.packageName, it.isFolder, it.folderApps, it.pageIndex) })
     }
 
     val allQuickTiles = remember {
@@ -284,10 +335,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
     var dynamicPillExpanded by remember { mutableStateOf(false) }
 
     val totalPagerPages = if (zeroScreenEnabled) pageCount + 1 else pageCount
-    val pagerState = rememberPagerState(
-        initialPage = if (zeroScreenEnabled) 1 else 0,
-        pageCount = { totalPagerPages.coerceAtLeast(1) }
-    )
+    val pagerState = rememberPagerState(initialPage = if (zeroScreenEnabled) 1 else 0, pageCount = { totalPagerPages.coerceAtLeast(1) })
 
     fun openAppWithLockCheck(pkg: String) {
         if (pkg in lockedApps) authenticateBiometric(activity, onSuccess = { launchApp(context, pkg) })
@@ -296,6 +344,12 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
 
     fun runGestureAction(action: String) {
         when (action) {
+            "Ekranı Kilitle" -> {
+                if (!LohoAccessibilityService.lockScreen()) {
+                    Toast.makeText(context, "Çift tıkla kilit için Loho Ekran Kilidi iznini açın", Toast.LENGTH_LONG).show()
+                    openIntentSafe(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            }
             "Arama" -> { showControlCenter = false; showNotifications = false; showUniversalSearch = true }
             "Bildirimler" -> { showControlCenter = false; showNotifications = true }
             "Hızlı Panel" -> { showNotifications = false; showControlCenter = true }
@@ -305,24 +359,31 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
         }
     }
 
-    // Otomatik Uygulama Listesi Yenileme
-    DisposableEffect(context) {
+    // İkon paketi değiştiğinde veya uygulama kurulduğunda ikonları yeniden yükle
+    LaunchedEffect(iconPackPkg) {
+        val loaded = withContext(Dispatchers.IO) { loadInstalledApps(context, iconPackPkg) }
+        installedApps = loaded
+        if (homeItems.isEmpty()) {
+            val saved = storage.loadHomeItems()
+            if (saved.isNotEmpty()) homeItems = saved.map { HomeItem(it.id, it.title, it.packageName, it.isFolder, it.folderApps, it.pageIndex) }
+            else if (loaded.isNotEmpty()) updateAndSaveHomeItems(loaded.take(8).map { HomeItem(it.packageName, it.label, it.packageName, pageIndex = 0) })
+        }
+    }
+
+    DisposableEffect(context, iconPackPkg) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                scope.launch { installedApps = withContext(Dispatchers.IO) { loadInstalledApps(context) } }
+                scope.launch { installedApps = withContext(Dispatchers.IO) { loadInstalledApps(context, iconPackPkg) } }
             }
         }
         val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         onDispose { try { context.unregisterReceiver(receiver) } catch (_: Exception) {} }
     }
 
-    // Canlı Ağ Hızı Ölçümü
     LaunchedEffect(showNetSpeed) {
         if (showNetSpeed) {
             var lastRx = TrafficStats.getTotalRxBytes()
@@ -337,14 +398,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
     }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { loadInstalledApps(context) }
-        installedApps = loaded
-        val saved = storage.loadHomeItems()
-        if (saved.isNotEmpty()) {
-            homeItems = saved.map { HomeItem(it.id, it.title, it.packageName, it.isFolder, it.folderApps, it.pageIndex) }
-        } else if (loaded.isNotEmpty()) {
-            updateAndSaveHomeItems(loaded.take(8).map { HomeItem(it.packageName, it.label, it.packageName, pageIndex = 0) })
-        }
         weatherData = WeatherService.fetchIstanbulWeather()
         while (true) {
             val now = Date()
@@ -355,6 +408,19 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             isCharging = isDeviceCharging(context)
             delay(10000)
         }
+    }
+
+    // İlk Açılış Sihirbazı
+    if (!onboardingDone) {
+        LohoOnboardingScreen(
+            context = context,
+            initialTheme = themeMode,
+            initialGrid = gridColumns,
+            onSelectTheme = { themeMode = it; storage.themeMode = it },
+            onSelectGrid = { gridColumns = it; storage.gridColumns = it },
+            onComplete = { onboardingDone = true; storage.onboardingDone = true }
+        )
+        return
     }
 
     val wallpaperBrush = when (wallpaperPreset) {
@@ -377,13 +443,9 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             .fillMaxSize()
             .background(wallpaperBrush)
             .pointerInput(doubleTapAction, activeBuiltInApp, showSettings) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (activeBuiltInApp == null && !showSettings && !showDrawer && !showControlCenter && !showNotifications) {
-                            runGestureAction(doubleTapAction)
-                        }
-                    }
-                )
+                detectTapGestures(onDoubleTap = {
+                    if (activeBuiltInApp == null && !showSettings && !showDrawer && !showControlCenter && !showNotifications) runGestureAction(doubleTapAction)
+                })
             }
             .pointerInput(screenWidthPx, swipeUpAction, swipeDownAction) {
                 var startX = 0f
@@ -395,21 +457,17 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                 if (startX < screenWidthPx * 0.35f) { showControlCenter = false; showNotifications = true }
                                 else if (startX > screenWidthPx * 0.65f) { showNotifications = false; showControlCenter = true }
                                 else runGestureAction(swipeDownAction)
-                            } else if (dragAmount < -30) {
-                                runGestureAction(swipeUpAction)
-                            }
+                            } else if (dragAmount < -30) runGestureAction(swipeUpAction)
                         }
                     }
                 )
             }
     ) {
-        // Ana Ekran Katmanı
         Box(modifier = Modifier.fillMaxSize().blur(if (blurHome) 16.dp else 0.dp)) {
             // 1. Üst Durum Çubuğu + Dinamik Kapsül
             Row(
                 modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showControlCenter = false; showNotifications = true }.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("$currentHour:$currentMin", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -422,24 +480,8 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                     color = Color.Black.copy(0.88f), shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.animateContentSize().border(0.6.dp, if (isCharging) Color(0xFF30D158) else accentColor.copy(0.6f), RoundedCornerShape(22.dp)).clickable { dynamicPillExpanded = !dynamicPillExpanded }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = if (dynamicPillExpanded) 16.dp else 10.dp, vertical = if (dynamicPillExpanded) 7.dp else 5.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                isCharging -> Icons.Rounded.BatteryChargingFull
-                                latestNotif != null -> Icons.Rounded.NotificationsActive
-                                else -> Icons.Rounded.Bolt
-                            },
-                            contentDescription = null,
-                            tint = when {
-                                isCharging -> Color(0xFF30D158)
-                                latestNotif != null -> accentColor
-                                else -> Color(0xFF30D158)
-                            },
-                            modifier = Modifier.size(14.dp)
-                        )
+                    Row(modifier = Modifier.padding(horizontal = if (dynamicPillExpanded) 16.dp else 10.dp, vertical = if (dynamicPillExpanded) 7.dp else 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(when { isCharging -> Icons.Rounded.BatteryChargingFull; latestNotif != null -> Icons.Rounded.NotificationsActive; else -> Icons.Rounded.Bolt }, null, tint = if (isCharging) Color(0xFF30D158) else accentColor, modifier = Modifier.size(14.dp))
                         Text(
                             text = when {
                                 isCharging -> "Şarj Oluyor • %$batteryPct"
@@ -447,8 +489,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                 latestNotif != null -> "${liveNotifications.size} Bildirim"
                                 else -> "${weatherData.currentTemp}° • %$batteryPct"
                             },
-                            color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = if (dynamicPillExpanded) 180.dp else 125.dp)
+                            color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (dynamicPillExpanded) 180.dp else 125.dp)
                         )
                     }
                 }
@@ -459,18 +500,11 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                 }
             }
 
-            // 2. Ana Ekran Sayfaları (+ Sıfır Ekran)
+            // 2. Ana Ekran Sayfaları (+ Sıfır Ekran + Gerçek Android Widget'lar)
             Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp, bottom = 18.dp, start = 14.dp, end = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { pagerIdx ->
                     if (zeroScreenEnabled && pagerIdx == 0) {
-                        LohoZeroScreen(
-                            context = context,
-                            weather = weatherData,
-                            batteryPct = batteryPct,
-                            accentColor = accentColor,
-                            onOpenBuiltIn = { activeBuiltInApp = it },
-                            onOpenSettings = { showSettings = true }
-                        )
+                        LohoZeroScreen(context, weatherData, batteryPct, accentColor, { activeBuiltInApp = it }, { showSettings = true })
                     } else {
                         val homePage = if (zeroScreenEnabled) pagerIdx - 1 else pagerIdx
                         val pageOffset = ((pagerState.currentPage - pagerIdx) + pagerState.currentPageOffsetFraction)
@@ -484,16 +518,10 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                     "Kart" -> { rotationZ = pageOffset * -6f; translationY = pageOffset.absoluteValue * 35f }
                                 }
                             },
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (homePage == 0 && showClockWidget) {
-                                LohoClockWidget(
-                                    style = clockStyle, hour = currentHour, min = currentMin,
-                                    dateShort = currentDateShort, tempC = weatherData.currentTemp, fontScale = fontScale,
-                                    onClockClick = { activeBuiltInApp = "clock" },
-                                    onCalendarClick = { activeBuiltInApp = "calendar" },
-                                    onWeatherClick = { activeBuiltInApp = "weather" }
-                                )
+                                LohoClockWidget(clockStyle, currentHour, currentMin, currentDateShort, weatherData.currentTemp, fontScale, { activeBuiltInApp = "clock" }, { activeBuiltInApp = "calendar" }, { activeBuiltInApp = "weather" })
                             }
 
                             if (homePage == 0 && showSearchWidget) {
@@ -502,6 +530,18 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                         Icon(Icons.Rounded.Search, null, tint = accentColor, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(10.dp))
                                         Text("Uygulama, ayar veya 45*12 ara...", color = Color.White.copy(0.75f), fontSize = 14.sp)
+                                    }
+                                }
+                            }
+
+                            // Gerçek Android Sistem Widget'ları (Sayfa 0'da)
+                            if (homePage == 0 && widgetIds.isNotEmpty()) {
+                                widgetIds.take(2).forEach { wId ->
+                                    LohoRealWidgetCard(appWidgetId = wId, widgetManager = widgetManager) {
+                                        widgetManager.deleteWidgetId(wId)
+                                        val updated = widgetIds.filterNot { it == wId }
+                                        widgetIds = updated
+                                        storage.savedWidgetIds = updated.map { it.toString() }.toSet()
                                     }
                                 }
                             }
@@ -537,14 +577,12 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                                             val colShift = (tempX / cellW).roundToInt()
                                                             val rowShift = (tempY / cellH).roundToInt()
                                                             val indexShift = (rowShift * gridColumns) + colShift
-
                                                             val currentIndex = pageItems.indexOfFirst { it.id == item.id }
                                                             if (currentIndex != -1 && indexShift != 0) {
                                                                 val targetIndex = (currentIndex + indexShift).coerceIn(0, pageItems.lastIndex)
                                                                 val reorderedPage = pageItems.toMutableList()
                                                                 val moved = reorderedPage.removeAt(currentIndex).copy(offsetX = 0f, offsetY = 0f)
                                                                 reorderedPage.add(targetIndex, moved)
-
                                                                 val otherItems = homeItems.filterNot { it.pageIndex == homePage && it.packageName !in hiddenApps }
                                                                 updateAndSaveHomeItems(otherItems + reorderedPage)
                                                             }
@@ -558,7 +596,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                         if (item.isFolder) {
                                             LohoSpringBox(onClick = { openFolderId = item.id }, modifier = Modifier.fillMaxWidth()) {
                                                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(4.dp)) {
-                                                    LohoFolderMiniPreview(folderApps = item.folderApps, iconLookup = { pkg -> appMap[pkg]?.icon }, sizeDp = iconSizeDp.dp, cornerRadius = iconCornerRadius.dp)
+                                                    LohoFolderMiniPreview(item.folderApps, { pkg -> appMap[pkg]?.icon }, iconSizeDp.dp, iconCornerRadius.dp)
                                                     if (!hideLabels) { Spacer(Modifier.height(5.dp)); Text(item.title, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                                 }
                                             }
@@ -571,12 +609,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                                         Box {
                                                             Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(iconSizeDp.dp).clip(activeIconShape))
                                                             if (badge > 0 && badgeStyle != "Kapalı") {
-                                                                Box(
-                                                                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
-                                                                        .size(if (badgeStyle == "Nokta") 11.dp else 20.dp)
-                                                                        .clip(CircleShape).background(Color(badgeColorHex)),
-                                                                    contentAlignment = Alignment.Center
-                                                                ) {
+                                                                Box(modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(if (badgeStyle == "Nokta") 11.dp else 20.dp).clip(CircleShape).background(Color(badgeColorHex)), contentAlignment = Alignment.Center) {
                                                                     if (badgeStyle == "Sayı") Text(if (badge > 99) "99" else "$badge", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                                                 }
                                                             }
@@ -600,7 +633,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
 
                 LohoAnimatedPageIndicator(pageCount = totalPagerPages, currentPage = pagerState.currentPage)
 
-                // Özelleştirilebilir Cam Efektli Alt Dock
                 Row(
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding()
                         .clip(RoundedCornerShape(30.dp)).background(Color.White.copy(0.18f))
@@ -640,19 +672,11 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             }
         }
 
-        // Modül B: Kenar Aydınlatması (Bildirimde veya Şarjda)
-        LohoEdgeLightingOverlay(
-            enabled = edgeLightingEnabled,
-            active = isCharging || liveNotifications.isNotEmpty(),
-            colorHex = edgeLightingColorHex
-        )
+        LohoEdgeLightingOverlay(edgeLightingEnabled, isCharging || liveNotifications.isNotEmpty(), edgeLightingColorHex)
 
-        // Modül B: Akıllı Panel (Smart Panel)
         if (activeBuiltInApp == null && !showSettings) {
             LohoSmartPanelOverlay(
-                enabled = smartPanelEnabled,
-                side = smartPanelSide,
-                accentColor = accentColor,
+                enabled = smartPanelEnabled, side = smartPanelSide, accentColor = accentColor,
                 quickApps = installedApps.filter { it.packageName !in hiddenApps }.take(4).map { Triple(it.packageName, getAppLabel(it.packageName), it.icon) },
                 onAppClick = { pkg -> openAppWithLockCheck(pkg) },
                 onBuiltInClick = { activeBuiltInApp = it },
@@ -661,35 +685,49 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // 3. Uzun Basma Menüsü
+        // 3. Uzun Basma Menüsü (+ Dinamik Android Kısayolları)
         selectedItemForMenu?.let { item ->
             val pkg = item.packageName
             val isLocked = pkg != null && pkg in lockedApps
+            val dynamicShortcuts = remember(pkg) { if (pkg != null) LohoIconPackManager.getAppShortcuts(context, pkg) else emptyList() }
+
             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.35f)).clickable { selectedItemForMenu = null }, contentAlignment = Alignment.Center) {
                 Column(modifier = Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(22.dp)).background(Color(0xFF232326).copy(0.96f)).border(0.8.dp, Color.White.copy(0.14f), RoundedCornerShape(22.dp)).clickable(enabled = false) {}) {
+                    if (dynamicShortcuts.isNotEmpty()) {
+                        dynamicShortcuts.forEach { sc ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable { LohoIconPackManager.startAppShortcut(context, sc); selectedItemForMenu = null }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Shortcut, null, tint = accentColor, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(sc.shortLabel?.toString() ?: sc.id, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        HorizontalDivider(color = Color.White.copy(0.12f))
+                    }
                     if (pkg != null) {
-                        Row(modifier = Modifier.fillMaxWidth().clickable { renameTargetPkg = pkg; selectedItemForMenu = null }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Edit, null, tint = Color(0xFF64D2FF)); Spacer(Modifier.width(14.dp)); Text("Uygulamayı Yeniden Adlandır", color = Color.White, fontSize = 15.sp)
+                        Row(modifier = Modifier.fillMaxWidth().clickable { renameTargetPkg = pkg; selectedItemForMenu = null }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Edit, null, tint = Color(0xFF64D2FF)); Spacer(Modifier.width(14.dp)); Text("Yeniden Adlandır", color = Color.White, fontSize = 14.sp)
                         }
-                        Row(modifier = Modifier.fillMaxWidth().clickable { lockedApps = if (isLocked) lockedApps - pkg else lockedApps + pkg; storage.lockedApps = lockedApps; selectedItemForMenu = null }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.fillMaxWidth().clickable { lockedApps = if (isLocked) lockedApps - pkg else lockedApps + pkg; storage.lockedApps = lockedApps; selectedItemForMenu = null }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock, null, tint = Color.White); Spacer(Modifier.width(14.dp))
-                            Text(if (isLocked) "Parmak İzi Kilidini Kaldır" else "Parmak İzi ile Kilitle", color = Color.White, fontSize = 15.sp)
+                            Text(if (isLocked) "Parmak İzi Kilidini Kaldır" else "Parmak İzi ile Kilitle", color = Color.White, fontSize = 14.sp)
                         }
-                        Row(modifier = Modifier.fillMaxWidth().clickable { hiddenApps = hiddenApps + pkg; storage.hiddenApps = hiddenApps; selectedItemForMenu = null }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.VisibilityOff, null, tint = Color.White); Spacer(Modifier.width(14.dp)); Text("Gizli Kasaya Taşı (Gizle)", color = Color.White, fontSize = 15.sp)
+                        Row(modifier = Modifier.fillMaxWidth().clickable { hiddenApps = hiddenApps + pkg; storage.hiddenApps = hiddenApps; selectedItemForMenu = null }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.VisibilityOff, null, tint = Color.White); Spacer(Modifier.width(14.dp)); Text("Gizli Kasaya Taşı", color = Color.White, fontSize = 14.sp)
                         }
                         Row(modifier = Modifier.fillMaxWidth().clickable {
                             val existingFolder = homeItems.firstOrNull { it.isFolder }
                             val updated = if (existingFolder != null) homeItems.filterNot { it.id == item.id }.map { if (it.id == existingFolder.id) it.copy(folderApps = (it.folderApps + pkg).distinct()) else it }
                             else homeItems.filterNot { it.id == item.id } + HomeItem("folder_${System.currentTimeMillis()}", "Klasör", isFolder = true, folderApps = listOf(pkg), pageIndex = item.pageIndex)
-                            updateAndSaveHomeItems(updated)
-                            selectedItemForMenu = null
-                        }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.CreateNewFolder, null, tint = Color(0xFF30D158)); Spacer(Modifier.width(14.dp)); Text("Klasöre Ekle", color = Color.White, fontSize = 15.sp)
+                            updateAndSaveHomeItems(updated); selectedItemForMenu = null
+                        }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.CreateNewFolder, null, tint = Color(0xFF30D158)); Spacer(Modifier.width(14.dp)); Text("Klasöre Ekle", color = Color.White, fontSize = 14.sp)
                         }
                         HorizontalDivider(color = Color.White.copy(0.12f))
                     }
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         PopupActionItem(Icons.Rounded.Share, "Paylaş") { if (pkg != null) shareText(context, "https://play.google.com/store/apps/details?id=$pkg"); selectedItemForMenu = null }
                         PopupActionItem(Icons.Rounded.Close, "Kaldır") { updateAndSaveHomeItems(homeItems.filterNot { it.id == item.id }); selectedItemForMenu = null }
                         PopupActionItem(Icons.Rounded.DeleteOutline, "Sil") { if (pkg != null) uninstallApp(context, pkg); selectedItemForMenu = null }
@@ -699,40 +737,29 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             }
         }
 
-        // 4. Gelişmiş Dahili Sistem Uygulamaları
         when (activeBuiltInApp) {
             "clock" -> LohoClockAppV2(context, currentHour, currentMin) { activeBuiltInApp = null }
             "calendar" -> LohoCalendarAppV2(context, currentDateShort) { activeBuiltInApp = null }
-            "weather" -> LohoWeatherAppV2(
-                weather = weatherData,
-                onCitySelected = { city -> scope.launch { weatherData = WeatherService.fetchWeather(city) } },
-                onClose = { activeBuiltInApp = null }
-            )
+            "weather" -> LohoWeatherAppV2(weatherData, { city -> scope.launch { weatherData = WeatherService.fetchWeather(city) } }) { activeBuiltInApp = null }
             "calc" -> LohoCalculatorApp { activeBuiltInApp = null }
             "files" -> LohoFileManagerAppV2 { activeBuiltInApp = null }
             "aod" -> LohoAodScreen(currentHour, currentMin, currentDateShort, batteryPct, liveNotifications.size) { activeBuiltInApp = null }
             "game" -> LohoGameModePanel(context, batteryPct) { activeBuiltInApp = null }
         }
 
-        // 5. Evrensel Arama
         AnimatedVisibility(visible = showUniversalSearch, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             LohoUniversalSearchOverlay(
                 apps = installedApps.filter { it.packageName !in hiddenApps }.map { it.packageName to getAppLabel(it.packageName) },
-                iconLookup = { pkg -> appMap[pkg]?.icon },
-                onAppClick = { pkg -> openAppWithLockCheck(pkg) },
-                onOpenSettings = { showSettings = true },
-                onOpenBuiltIn = { target -> activeBuiltInApp = target },
-                onClose = { showUniversalSearch = false }
+                iconLookup = { pkg -> appMap[pkg]?.icon }, onAppClick = { pkg -> openAppWithLockCheck(pkg) },
+                onOpenSettings = { showSettings = true }, onOpenBuiltIn = { activeBuiltInApp = it }, onClose = { showUniversalSearch = false }
             )
         }
 
-        // 6. Uygulama Çekmecesi
         AnimatedVisibility(visible = showDrawer, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             LohoAppDrawer(
                 apps = installedApps.filter { it.packageName !in hiddenApps }, iconShape = activeIconShape,
-                labelLookup = { pkg -> getAppLabel(pkg) },
-                onClose = { showDrawer = false },
-                onAppClick = { pkg -> openAppWithLockCheck(pkg); showDrawer = false },
+                horizontalMode = drawerHorizontal, labelLookup = { pkg -> getAppLabel(pkg) },
+                onClose = { showDrawer = false }, onAppClick = { pkg -> openAppWithLockCheck(pkg); showDrawer = false },
                 onAddToHome = { app ->
                     val targetHomePage = (pagerState.currentPage - if (zeroScreenEnabled) 1 else 0).coerceAtLeast(0)
                     if (homeItems.none { it.packageName == app.packageName }) updateAndSaveHomeItems(homeItems + HomeItem(app.packageName, app.label, app.packageName, pageIndex = targetHomePage))
@@ -742,11 +769,9 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // 7. Hızlı Erişim Paneli
         AnimatedVisibility(visible = showControlCenter, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
             LohoControlCenter(
-                context = context, allTiles = allQuickTiles, visibleTileIds = visibleTileIds, tileStates = tileStates,
-                brightness = brightnessLevel, volume = volumeLevel,
+                context, allQuickTiles, visibleTileIds, tileStates, brightnessLevel, volumeLevel,
                 onToggleVisible = { id -> visibleTileIds = if (id in visibleTileIds) visibleTileIds - id else visibleTileIds + id },
                 onTileClick = { id ->
                     when (id) {
@@ -768,18 +793,10 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // 8. Bildirim Merkezi
         AnimatedVisibility(visible = showNotifications, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
-            LohoNotificationCenterPanel(
-                hour = currentHour, min = currentMin, dateShort = currentDateShort, notifications = liveNotifications,
-                iconLookup = { pkg -> appMap[pkg]?.icon },
-                onOpenPermission = { openIntentSafe(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                onNotificationClick = { pkg -> openAppWithLockCheck(pkg); showNotifications = false },
-                onClose = { showNotifications = false }
-            )
+            LohoNotificationCenterPanel(currentHour, currentMin, currentDateShort, liveNotifications, { pkg -> appMap[pkg]?.icon }, { openIntentSafe(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, { pkg -> openAppWithLockCheck(pkg); showNotifications = false }) { showNotifications = false }
         }
 
-        // 9. XOS Tarzı Yeni Loho Ayarlar 2.0
         if (showSettings) {
             LohoSettingsV2Screen(
                 context = context, storage = storage, batteryPct = batteryPct, themeColors = themeColors,
@@ -787,6 +804,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                 accentColorHex = accentColorHex, onAccentColor = { accentColorHex = it; storage.accentColorHex = it },
                 clockStyle = clockStyle, onClockStyle = { clockStyle = it; storage.clockStyle = it },
                 iconShapeName = iconShapeName, onIconShapeChange = { iconShapeName = it; storage.iconShape = it },
+                iconPackPkg = iconPackPkg, onIconPackChange = { iconPackPkg = it; storage.iconPackPkg = it },
                 iconCornerRadius = iconCornerRadius, onCornerChange = { iconCornerRadius = it; storage.iconCornerRadius = it },
                 iconSizeDp = iconSizeDp, onIconSizeChange = { iconSizeDp = it; storage.iconSizeDp = it },
                 hideLabels = hideLabels, onHideLabelsChange = { hideLabels = it; storage.hideLabels = it },
@@ -802,104 +820,21 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                 lockedCount = lockedApps.size, hiddenCount = hiddenApps.size,
                 onOpenHiddenVault = { authenticateBiometric(activity, onSuccess = { showHiddenVault = true }) },
                 onResetHidden = { hiddenApps = emptySet(); storage.hiddenApps = emptySet() },
-                onExportBackup = { shareText(context, storage.exportBackupJson()) },
-                onImportBackup = { json ->
-                    if (storage.importBackupJson(json)) {
-                        iconCornerRadius = storage.iconCornerRadius; iconSizeDp = storage.iconSizeDp
-                        iconShapeName = storage.iconShape; gridColumns = storage.gridColumns
-                        wallpaperPreset = storage.wallpaperPreset; overlayAlpha = storage.overlayAlpha
-                        pageTransition = storage.pageTransition; clockStyle = storage.clockStyle
-                        themeMode = storage.themeMode; accentColorHex = storage.accentColorHex
-                        badgeStyle = storage.badgeStyle; badgeColorHex = storage.badgeColorHex
-                        dockSlots = storage.loadDockSlots(); customLabels = storage.loadCustomLabels()
-                        syncAdvancedSettings()
-                        Toast.makeText(context, "Yedek geri yüklendi!", Toast.LENGTH_SHORT).show()
-                    } else Toast.makeText(context, "Geçersiz yedek verisi", Toast.LENGTH_SHORT).show()
-                },
+                onExportBackupFile = { exportFileLauncher.launch("loho_backup.loho") },
+                onImportBackupFile = { importFileLauncher.launch(arrayOf("*/*")) },
                 onSettingsChanged = { syncAdvancedSettings() },
                 onClose = { showSettings = false }
             )
         }
 
-        // 10. Uygulama Yeniden Adlandırma Diyaloğu
-        renameTargetPkg?.let { pkg ->
-            var newName by remember(pkg) { mutableStateOf(getAppLabel(pkg)) }
-            AlertDialog(
-                onDismissRequest = { renameTargetPkg = null }, containerColor = Color(0xFF1C1C1E),
-                title = { Text("Uygulamayı Yeniden Adlandır", color = Color.White) },
-                text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true, label = { Text("Yeni İsim") }) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val updated = if (newName.isBlank()) customLabels - pkg else customLabels + (pkg to newName.trim())
-                        customLabels = updated; storage.saveCustomLabels(updated); renameTargetPkg = null
-                    }) { Text("Kaydet") }
-                },
-                dismissButton = { TextButton(onClick = { renameTargetPkg = null }) { Text("İptal") } }
-            )
-        }
-
-        // 11. Özelleştirilebilir Dock Seçici Diyaloğu
-        dockEditIndex?.let { slotIdx ->
-            AlertDialog(
-                onDismissRequest = { dockEditIndex = null }, containerColor = Color(0xFF1C1C1E),
-                title = { Text("Alt Dock Slotu ${slotIdx + 1} Seç", color = Color.White) },
-                text = {
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            TextButton(onClick = {
-                                val defaults = listOf("builtin:dial", "builtin:msg", "builtin:drawer", "builtin:calc")
-                                val updated = dockSlots.toMutableList().apply { this[slotIdx] = defaults[slotIdx] }
-                                dockSlots = updated; storage.saveDockSlots(updated); dockEditIndex = null
-                            }) { Text("Varsayılana Sıfırla", color = accentColor) }
-                        }
-                        items(installedApps, key = { it.packageName }) { app ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                                    val updated = dockSlots.toMutableList().apply { this[slotIdx] = app.packageName }
-                                    dockSlots = updated; storage.saveDockSlots(updated); dockEditIndex = null
-                                }.padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Image(bitmap = app.icon, contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
-                                Spacer(Modifier.width(10.dp))
-                                Text(app.label, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { dockEditIndex = null }) { Text("Kapat") } }
-            )
-        }
-
-        // 12. Biyometrik Gizli Kasa Diyaloğu
-        if (showHiddenVault) {
-            val hiddenList = installedApps.filter { it.packageName in hiddenApps }
-            AlertDialog(
-                onDismissRequest = { showHiddenVault = false }, containerColor = Color(0xFF1C1C1E),
-                title = { Text("Gizli Kasa (${hiddenList.size})", color = Color.White) },
-                text = {
-                    if (hiddenList.isEmpty()) Text("Gizli uygulama yok.", color = Color.Gray)
-                    else LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(hiddenList, key = { it.packageName }) { app ->
-                            Row(Modifier.fillMaxWidth().clickable { launchApp(context, app.packageName); showHiddenVault = false }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Image(bitmap = app.icon, contentDescription = null, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
-                                Spacer(Modifier.width(10.dp))
-                                Text(app.label, color = Color.White, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { hiddenApps = hiddenApps - app.packageName; storage.hiddenApps = hiddenApps }) { Text("Göster", fontSize = 12.sp) }
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { showHiddenVault = false }) { Text("Kapat") } }
-            )
-        }
-
-        // 13. Widget & Sayfa Düzenleyici
+        // Widget & Sayfa Yöneticisi (+ Gerçek Android Widget Ekleme)
         if (showPageEditor) {
             AlertDialog(
                 onDismissRequest = { showPageEditor = false }, containerColor = Color(0xFF1C1C1E), title = { Text("Widget & Sayfa Yöneticisi", color = Color.White) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { showPageEditor = false; showWidgetPicker = true }, modifier = Modifier.fillMaxWidth()) { Text("Gerçek Android Widget Ekle") }
+                        HorizontalDivider(color = Color.White.copy(0.12f))
                         Text("Toplam Sayfa: $pageCount", color = Color.White)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { pageCount++ }, modifier = Modifier.weight(1f)) { Text("Sayfa Ekle") }
@@ -913,13 +848,112 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // 14. Canlı Klasör Diyaloğu
+        // Gerçek Android Widget Seçici Diyaloğu
+        if (showWidgetPicker) {
+            val providers = remember { widgetManager.getInstalledWidgets() }
+            AlertDialog(
+                onDismissRequest = { showWidgetPicker = false }, containerColor = Color(0xFF1C1C1E),
+                title = { Text("Android Widget Seç (${providers.size})", color = Color.White) },
+                text = {
+                    LazyColumn(modifier = Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(providers) { info ->
+                            val lbl = remember(info) { info.loadLabel(context.packageManager) }
+                            Surface(
+                                color = Color.White.copy(0.08f), shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    val newId = widgetManager.allocateWidgetId()
+                                    val allowed = widgetManager.appWidgetManager.bindAppWidgetIdIfAllowed(newId, info.provider)
+                                    if (allowed) {
+                                        val updated = (widgetIds + newId).distinct()
+                                        widgetIds = updated
+                                        storage.savedWidgetIds = updated.map { it.toString() }.toSet()
+                                        Toast.makeText(context, "$lbl eklendi!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        pendingWidgetId = newId
+                                        val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, newId)
+                                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                                        }
+                                        widgetBindLauncher.launch(bindIntent)
+                                    }
+                                    showWidgetPicker = false
+                                }
+                            ) {
+                                Text(lbl, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showWidgetPicker = false }) { Text("Kapat") } }
+            )
+        }
+
+        renameTargetPkg?.let { pkg ->
+            var newName by remember(pkg) { mutableStateOf(getAppLabel(pkg)) }
+            AlertDialog(
+                onDismissRequest = { renameTargetPkg = null }, containerColor = Color(0xFF1C1C1E), title = { Text("Yeniden Adlandır", color = Color.White) },
+                text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true, label = { Text("Yeni İsim") }) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val updated = if (newName.isBlank()) customLabels - pkg else customLabels + (pkg to newName.trim())
+                        customLabels = updated; storage.saveCustomLabels(updated); renameTargetPkg = null
+                    }) { Text("Kaydet") }
+                },
+                dismissButton = { TextButton(onClick = { renameTargetPkg = null }) { Text("İptal") } }
+            )
+        }
+
+        dockEditIndex?.let { slotIdx ->
+            AlertDialog(
+                onDismissRequest = { dockEditIndex = null }, containerColor = Color(0xFF1C1C1E), title = { Text("Alt Dock Slotu ${slotIdx + 1}", color = Color.White) },
+                text = {
+                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            TextButton(onClick = {
+                                val defaults = listOf("builtin:dial", "builtin:msg", "builtin:drawer", "builtin:calc")
+                                val updated = dockSlots.toMutableList().apply { this[slotIdx] = defaults[slotIdx] }
+                                dockSlots = updated; storage.saveDockSlots(updated); dockEditIndex = null
+                            }) { Text("Varsayılana Sıfırla", color = accentColor) }
+                        }
+                        items(installedApps, key = { it.packageName }) { app ->
+                            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                                val updated = dockSlots.toMutableList().apply { this[slotIdx] = app.packageName }
+                                dockSlots = updated; storage.saveDockSlots(updated); dockEditIndex = null
+                            }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Image(bitmap = app.icon, contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
+                                Spacer(Modifier.width(10.dp)); Text(app.label, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dockEditIndex = null }) { Text("Kapat") } }
+            )
+        }
+
+        if (showHiddenVault) {
+            val hiddenList = installedApps.filter { it.packageName in hiddenApps }
+            AlertDialog(
+                onDismissRequest = { showHiddenVault = false }, containerColor = Color(0xFF1C1C1E), title = { Text("Gizli Kasa (${hiddenList.size})", color = Color.White) },
+                text = {
+                    if (hiddenList.isEmpty()) Text("Gizli uygulama yok.", color = Color.Gray)
+                    else LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(hiddenList, key = { it.packageName }) { app ->
+                            Row(Modifier.fillMaxWidth().clickable { launchApp(context, app.packageName); showHiddenVault = false }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Image(bitmap = app.icon, contentDescription = null, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
+                                Spacer(Modifier.width(10.dp)); Text(app.label, color = Color.White, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { hiddenApps = hiddenApps - app.packageName; storage.hiddenApps = hiddenApps }) { Text("Göster", fontSize = 12.sp) }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showHiddenVault = false }) { Text("Kapat") } }
+            )
+        }
+
         val activeFolder = homeItems.firstOrNull { it.id == openFolderId }
         if (activeFolder != null) {
             LohoFolderDialog(
-                folderTitle = activeFolder.title, folderApps = activeFolder.folderApps,
-                labelLookup = { pkg -> getAppLabel(pkg) }, iconLookup = { pkg -> appMap[pkg]?.icon },
-                cornerRadius = iconCornerRadius.dp,
+                activeFolder.title, activeFolder.folderApps, { pkg -> getAppLabel(pkg) }, { pkg -> appMap[pkg]?.icon }, iconCornerRadius.dp,
                 onRename = { newTitle -> updateAndSaveHomeItems(homeItems.map { if (it.id == activeFolder.id) it.copy(title = newTitle) else it }) },
                 onRemoveApp = { pkg ->
                     val remaining = activeFolder.folderApps.filterNot { it == pkg }
@@ -927,11 +961,9 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                     var updated = if (remaining.isEmpty()) homeItems.filterNot { it.id == activeFolder.id }
                     else homeItems.map { if (it.id == activeFolder.id) it.copy(folderApps = remaining) else it }
                     if (restoredApp != null) updated = updated + HomeItem(restoredApp.packageName, restoredApp.label, restoredApp.packageName, pageIndex = activeFolder.pageIndex)
-                    updateAndSaveHomeItems(updated)
-                    if (remaining.isEmpty()) openFolderId = null
+                    updateAndSaveHomeItems(updated); if (remaining.isEmpty()) openFolderId = null
                 },
-                onAppClick = { pkg -> openAppWithLockCheck(pkg); openFolderId = null },
-                onDismiss = { openFolderId = null }
+                onAppClick = { pkg -> openAppWithLockCheck(pkg); openFolderId = null }, onDismiss = { openFolderId = null }
             )
         }
     }
@@ -939,10 +971,7 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
 
 @Composable
 private fun DockIconBox(icon: ImageVector, colors: List<Color>, shape: Shape) {
-    Box(
-        modifier = Modifier.size(52.dp).clip(shape).background(Brush.linearGradient(colors)).border(0.5.dp, Color.White.copy(0.35f), shape),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = Modifier.size(52.dp).clip(shape).background(Brush.linearGradient(colors)).border(0.5.dp, Color.White.copy(0.35f), shape), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
     }
 }
@@ -960,8 +989,7 @@ private fun authenticateBiometric(activity: FragmentActivity, onSuccess: () -> U
     val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { super.onAuthenticationSucceeded(result); onSuccess() }
     })
-    val info = BiometricPrompt.PromptInfo.Builder()
-        .setTitle("Loho Güvenlik Kilidi").setSubtitle("Devam etmek için kimliğinizi doğrulayın")
+    val info = BiometricPrompt.PromptInfo.Builder().setTitle("Loho Güvenlik Kilidi").setSubtitle("Devam etmek için kimliğinizi doğrulayın")
         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
     prompt.authenticate(info)
 }
@@ -969,8 +997,7 @@ private fun authenticateBiometric(activity: FragmentActivity, onSuccess: () -> U
 @Composable
 fun LohoControlCenter(
     context: Context, allTiles: List<QuickTileData>, visibleTileIds: Set<String>, tileStates: Map<String, Boolean>,
-    brightness: Float, volume: Float,
-    onToggleVisible: (String) -> Unit, onTileClick: (String) -> Unit,
+    brightness: Float, volume: Float, onToggleVisible: (String) -> Unit, onTileClick: (String) -> Unit,
     onBrightnessChange: (Float) -> Unit, onVolumeChange: (Float) -> Unit, onClose: () -> Unit
 ) {
     var editMode by remember { mutableStateOf(false) }
@@ -986,8 +1013,7 @@ fun LohoControlCenter(
             }
             LazyVerticalGrid(columns = GridCells.Fixed(3), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 240.dp)) {
                 items(displayTiles, key = { it.id }) { tile ->
-                    val isVisible = tile.id in visibleTileIds
-                    val isActive = tileStates[tile.id] == true
+                    val isVisible = tile.id in visibleTileIds; val isActive = tileStates[tile.id] == true
                     val bgColor = if (editMode) (if (isVisible) Color(0xFF30D158).copy(0.35f) else Color.White.copy(0.08f)) else (if (isActive) tile.activeColor else Color.White.copy(0.12f))
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(bgColor).clickable { if (editMode) onToggleVisible(tile.id) else onTileClick(tile.id) }.padding(vertical = 12.dp, horizontal = 4.dp)) {
                         Icon(tile.icon, null, tint = if (!editMode && isActive && tile.activeColor == Color(0xFFFFD60A)) Color.Black else Color.White, modifier = Modifier.size(22.dp))
@@ -999,8 +1025,8 @@ fun LohoControlCenter(
             if (!editMode) {
                 LohoMediaControlBar(context)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    LohoVerticalCapsuleSlider(value = brightness, icon = Icons.Rounded.Brightness6, label = "Parlaklık", activeColor = Color.White, onValueChange = onBrightnessChange)
-                    LohoVerticalCapsuleSlider(value = volume, icon = Icons.Rounded.VolumeUp, label = "Ses", activeColor = Color(0xFF64D2FF), onValueChange = onVolumeChange)
+                    LohoVerticalCapsuleSlider(brightness, Icons.Rounded.Brightness6, "Parlaklık", Color.White, onBrightnessChange)
+                    LohoVerticalCapsuleSlider(volume, Icons.Rounded.VolumeUp, "Ses", Color(0xFF64D2FF), onVolumeChange)
                 }
             }
         }
@@ -1022,7 +1048,7 @@ fun LohoCustomIcon(label: String?, icon: ImageVector, colors: List<Color>, sizeD
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LohoAppDrawer(
-    apps: List<AppInfo>, iconShape: Shape, labelLookup: (String) -> String, onClose: () -> Unit,
+    apps: List<AppInfo>, iconShape: Shape, horizontalMode: Boolean, labelLookup: (String) -> String, onClose: () -> Unit,
     onAppClick: (String) -> Unit, onAddToHome: (AppInfo) -> Unit, onUninstall: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -1053,25 +1079,37 @@ fun LohoAppDrawer(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Tümü", "Sosyal", "Oyun", "Araçlar").forEach { cat ->
-                FilterChip(selected = selectedCategory == cat, onClick = { selectedCategory = cat; selectedLetter = null }, label = { Text(cat, fontSize = 11.sp) })
-            }
+            listOf("Tümü", "Sosyal", "Oyun", "Araçlar").forEach { cat -> FilterChip(selected = selectedCategory == cat, onClick = { selectedCategory = cat; selectedLetter = null }, label = { Text(cat, fontSize = 11.sp) }) }
         }
         Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.weight(1f)) {
-            LazyVerticalGrid(columns = GridCells.Fixed(4), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.weight(1f)) {
-                items(filteredApps, key = { it.packageName }) { app ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { onAppClick(app.packageName) }, onLongClick = { menuApp = app }).padding(4.dp)) {
-                        Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp).clip(iconShape))
-                        Spacer(Modifier.height(5.dp))
-                        Text(labelLookup(app.packageName), color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+
+        if (horizontalMode) {
+            val pages = remember(filteredApps) { filteredApps.chunked(16).ifEmpty { listOf(emptyList()) } }
+            val drawerPager = rememberPagerState(pageCount = { pages.size })
+            HorizontalPager(state = drawerPager, modifier = Modifier.weight(1f)) { pIdx ->
+                LazyVerticalGrid(columns = GridCells.Fixed(4), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
+                    items(pages[pIdx], key = { it.packageName }) { app ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { onAppClick(app.packageName) }, onLongClick = { menuApp = app }).padding(4.dp)) {
+                            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp).clip(iconShape))
+                            Spacer(Modifier.height(5.dp)); Text(labelLookup(app.packageName), color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
                     }
                 }
             }
-            LazyColumn(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(22.dp).padding(start = 4.dp)) {
-                item { Text("★", color = if (selectedLetter == null) Color(0xFF0A84FF) else Color.Gray, fontSize = 11.sp, modifier = Modifier.clickable { selectedLetter = null }.padding(vertical = 2.dp)) }
-                items(('A'..'Z').map { it.toString() }) { ch ->
-                    Text(ch, color = if (selectedLetter == ch) Color(0xFF0A84FF) else Color.Gray, fontSize = 10.sp, modifier = Modifier.clickable { selectedLetter = ch }.padding(vertical = 1.dp))
+            LohoAnimatedPageIndicator(pageCount = pages.size, currentPage = drawerPager.currentPage)
+        } else {
+            Row(modifier = Modifier.weight(1f)) {
+                LazyVerticalGrid(columns = GridCells.Fixed(4), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.weight(1f)) {
+                    items(filteredApps, key = { it.packageName }) { app ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { onAppClick(app.packageName) }, onLongClick = { menuApp = app }).padding(4.dp)) {
+                            Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(52.dp).clip(iconShape))
+                            Spacer(Modifier.height(5.dp)); Text(labelLookup(app.packageName), color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+                LazyColumn(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(22.dp).padding(start = 4.dp)) {
+                    item { Text("★", color = if (selectedLetter == null) Color(0xFF0A84FF) else Color.Gray, fontSize = 11.sp, modifier = Modifier.clickable { selectedLetter = null }.padding(vertical = 2.dp)) }
+                    items(('A'..'Z').map { it.toString() }) { ch -> Text(ch, color = if (selectedLetter == ch) Color(0xFF0A84FF) else Color.Gray, fontSize = 10.sp, modifier = Modifier.clickable { selectedLetter = ch }.padding(vertical = 1.dp)) }
                 }
             }
         }
@@ -1080,12 +1118,7 @@ fun LohoAppDrawer(
     menuApp?.let { app ->
         AlertDialog(
             onDismissRequest = { menuApp = null }, containerColor = Color(0xFF1C1C1E), title = { Text(labelLookup(app.packageName), color = Color.White) },
-            text = {
-                Column {
-                    TextButton(onClick = { onAddToHome(app); menuApp = null }) { Text("Ana Ekrana Ekle", color = Color(0xFF30D158)) }
-                    TextButton(onClick = { onUninstall(app.packageName); menuApp = null }) { Text("Uygulamayı Sil", color = Color(0xFFFF453A)) }
-                }
-            },
+            text = { Column { TextButton(onClick = { onAddToHome(app); menuApp = null }) { Text("Ana Ekrana Ekle", color = Color(0xFF30D158)) }; TextButton(onClick = { onUninstall(app.packageName); menuApp = null }) { Text("Uygulamayı Sil", color = Color(0xFFFF453A)) } } },
             confirmButton = { TextButton(onClick = { menuApp = null }) { Text("Kapat") } }
         )
     }
@@ -1108,15 +1141,10 @@ fun PopupActionItem(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 @Composable
 fun LohoCalculatorApp(onClose: () -> Unit) {
-    var display by remember { mutableStateOf("0") }
-    var firstNum by remember { mutableStateOf<Double?>(null) }
-    var op by remember { mutableStateOf<String?>(null) }
+    var display by remember { mutableStateOf("0") }; var firstNum by remember { mutableStateOf<Double?>(null) }; var op by remember { mutableStateOf<String?>(null) }
     val keys = listOf(listOf("C", "⌫", "%", "÷"), listOf("7", "8", "9", "×"), listOf("4", "5", "6", "-"), listOf("1", "2", "3", "+"), listOf("0", ".", "="))
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E12)).statusBarsPadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Hesap Makinesi", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
-        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Hesap Makinesi", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold); IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) } }
         Text(display, color = Color.White, fontSize = 52.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth().padding(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             keys.forEach { row ->
@@ -1132,8 +1160,7 @@ fun LohoCalculatorApp(onClose: () -> Unit) {
                                     "=" -> {
                                         val b = display.toDoubleOrNull() ?: 0.0; val a = firstNum ?: 0.0
                                         val res = when (op) { "+" -> a + b; "-" -> a - b; "×" -> a * b; "÷" -> if (b != 0.0) a / b else 0.0; else -> b }
-                                        display = if (res % 1.0 == 0.0) res.toLong().toString() else res.toString()
-                                        firstNum = null; op = null
+                                        display = if (res % 1.0 == 0.0) res.toLong().toString() else res.toString(); firstNum = null; op = null
                                     }
                                     else -> display = if (display == "0" && key != ".") key else display + key
                                 }
@@ -1148,12 +1175,18 @@ fun LohoCalculatorApp(onClose: () -> Unit) {
     }
 }
 
-private fun loadInstalledApps(context: Context): List<AppInfo> {
+private fun loadInstalledApps(context: Context, iconPackPkg: String): List<AppInfo> {
     val pm = context.packageManager
+    val packMap = if (iconPackPkg.isNotBlank()) LohoIconPackManager.loadIconPackMap(context, iconPackPkg) else emptyMap()
     val intent = Intent(Intent.ACTION_MAIN, null).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
     return pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
         .filter { it.activityInfo.packageName != context.packageName }
-        .map { ri -> AppInfo(ri.loadLabel(pm).toString(), ri.activityInfo.packageName, drawableToImageBitmap(ri.loadIcon(pm))) }
+        .map { ri ->
+            val pkg = ri.activityInfo.packageName
+            val packDrawableName = packMap[pkg]
+            val customIcon = if (packDrawableName != null) LohoIconPackManager.loadPackIcon(context, iconPackPkg, packDrawableName) else null
+            AppInfo(ri.loadLabel(pm).toString(), pkg, customIcon ?: drawableToImageBitmap(ri.loadIcon(pm)))
+        }
         .distinctBy { it.packageName }
         .sortedBy { it.label.lowercase(Locale("tr")) }
 }
@@ -1184,8 +1217,7 @@ private fun toggleFlashlight(context: Context, enable: Boolean): Boolean {
     return try {
         val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = cm.cameraIdList.firstOrNull() ?: return false
-        cm.setTorchMode(id, enable)
-        enable
+        cm.setTorchMode(id, enable); enable
     } catch (_: Exception) { false }
 }
 
@@ -1203,11 +1235,7 @@ private fun openAppDetails(context: Context, pkg: String) {
 }
 
 private fun shareText(context: Context, text: String) {
-    try {
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text)
-        }, "Paylaş").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: Exception) {}
+    try { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }, "Paylaş").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
 }
 
 private fun openIntentSafe(context: Context, intent: Intent) {
