@@ -16,6 +16,23 @@ data class SavedHomeItem(
 class LohoStorage(context: Context) {
     private val prefs = context.getSharedPreferences("loho_os_prefs", Context.MODE_PRIVATE)
 
+    // --- LOHO 8.0 YENİ KAYITLAR ---
+    var onboardingDone: Boolean
+        get() = prefs.getBoolean("onboarding_done", false)
+        set(value) = prefs.edit().putBoolean("onboarding_done", value).apply()
+
+    var iconPackPkg: String
+        get() = prefs.getString("icon_pack_pkg", "") ?: ""
+        set(value) = prefs.edit().putString("icon_pack_pkg", value).apply()
+
+    var drawerHorizontal: Boolean
+        get() = prefs.getBoolean("drawer_horizontal", false)
+        set(value) = prefs.edit().putBoolean("drawer_horizontal", value).apply()
+
+    var savedWidgetIds: Set<String>
+        get() = prefs.getStringSet("saved_widget_ids", emptySet()) ?: emptySet()
+        set(value) = prefs.edit().putStringSet("saved_widget_ids", value).apply()
+
     // --- TEMEL & GÖRSEL AYARLAR ---
     var iconCornerRadius: Float
         get() = prefs.getFloat("icon_corner", 16f)
@@ -65,12 +82,11 @@ class LohoStorage(context: Context) {
         get() = prefs.getBoolean("show_fps", false)
         set(value) = prefs.edit().putBoolean("show_fps", value).apply()
 
-    // --- MODÜL A: XOS KİŞİSELLEŞTİRME, ROZET & DURUM ÇUBUĞU ---
     var accentColorHex: Long
         get() = prefs.getLong("accent_color", 0xFF0A84FFL)
         set(value) = prefs.edit().putLong("accent_color", value).apply()
 
-    var badgeStyle: String // "Sayı", "Nokta", "Kapalı"
+    var badgeStyle: String
         get() = prefs.getString("badge_style", "Sayı") ?: "Sayı"
         set(value) = prefs.edit().putString("badge_style", value).apply()
 
@@ -82,12 +98,11 @@ class LohoStorage(context: Context) {
         get() = prefs.getBoolean("show_net_speed", false)
         set(value) = prefs.edit().putBoolean("show_net_speed", value).apply()
 
-    // --- MODÜL B: ÖZEL İŞLEVLER (AKILLI PANEL, KENAR IŞIĞI, SIFIR EKRAN) ---
     var smartPanelEnabled: Boolean
         get() = prefs.getBoolean("smart_panel_enabled", true)
         set(value) = prefs.edit().putBoolean("smart_panel_enabled", value).apply()
 
-    var smartPanelSide: String // "Sağ", "Sol"
+    var smartPanelSide: String
         get() = prefs.getString("smart_panel_side", "Sağ") ?: "Sağ"
         set(value) = prefs.edit().putString("smart_panel_side", value).apply()
 
@@ -103,28 +118,22 @@ class LohoStorage(context: Context) {
         get() = prefs.getBoolean("zero_screen_enabled", true)
         set(value) = prefs.edit().putBoolean("zero_screen_enabled", value).apply()
 
-    // --- MODÜL C: HAREKETLER & MASAÜSTÜ KİLİDİ ---
     var lockDesktop: Boolean
         get() = prefs.getBoolean("lock_desktop", false)
         set(value) = prefs.edit().putBoolean("lock_desktop", value).apply()
 
-    var doubleTapAction: String // "Yok", "Arama", "Bildirimler", "Hızlı Panel", "AOD", "Fener"
-        get() = prefs.getString("double_tap_action", "Arama") ?: "Arama"
+    var doubleTapAction: String
+        get() = prefs.getString("double_tap_action", "Ekranı Kilitle") ?: "Ekranı Kilitle"
         set(value) = prefs.edit().putString("double_tap_action", value).apply()
 
-    var swipeUpAction: String // "Çekmece", "Arama", "Bildirimler", "Hızlı Panel"
+    var swipeUpAction: String
         get() = prefs.getString("swipe_up_action", "Çekmece") ?: "Çekmece"
         set(value) = prefs.edit().putString("swipe_up_action", value).apply()
 
-    var swipeDownAction: String // "Arama", "Bildirimler", "Hızlı Panel", "Çekmece"
+    var swipeDownAction: String
         get() = prefs.getString("swipe_down_action", "Arama") ?: "Arama"
         set(value) = prefs.edit().putString("swipe_down_action", value).apply()
 
-    var folderGridCols: Int
-        get() = prefs.getInt("folder_grid_cols", 3)
-        set(value) = prefs.edit().putInt("folder_grid_cols", value).apply()
-
-    // --- GİZLİLİK & LİSTELER ---
     var lockedApps: Set<String>
         get() = prefs.getStringSet("locked_apps", emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet("locked_apps", value).apply()
@@ -216,6 +225,8 @@ class LohoStorage(context: Context) {
         obj.put("icon_corner", iconCornerRadius)
         obj.put("icon_size", iconSizeDp)
         obj.put("icon_shape", iconShape)
+        obj.put("icon_pack_pkg", iconPackPkg)
+        obj.put("drawer_horizontal", drawerHorizontal)
         obj.put("grid_cols", gridColumns)
         obj.put("wallpaper_preset", wallpaperPreset)
         obj.put("overlay_alpha", overlayAlpha)
@@ -242,6 +253,8 @@ class LohoStorage(context: Context) {
             iconCornerRadius = obj.optDouble("icon_corner", 16.0).toFloat()
             iconSizeDp = obj.optDouble("icon_size", 54.0).toFloat()
             iconShape = obj.optString("icon_shape", "Varsayılan")
+            iconPackPkg = obj.optString("icon_pack_pkg", "")
+            drawerHorizontal = obj.optBoolean("drawer_horizontal", false)
             gridColumns = obj.optInt("grid_cols", 4)
             wallpaperPreset = obj.optInt("wallpaper_preset", 0)
             overlayAlpha = obj.optDouble("overlay_alpha", 0.2).toFloat()
