@@ -10,13 +10,13 @@ data class SavedHomeItem(
     val packageName: String? = null,
     val isFolder: Boolean = false,
     val folderApps: List<String> = emptyList(),
-    val pageIndex: Int = 0
+    val pageIndex: Int = 0,
+    val cellIndex: Int = -1
 )
 
 class LohoStorage(context: Context) {
     private val prefs = context.getSharedPreferences("loho_os_prefs", Context.MODE_PRIVATE)
 
-    // --- LOHO 8.0 YENİ KAYITLAR ---
     var onboardingDone: Boolean
         get() = prefs.getBoolean("onboarding_done", false)
         set(value) = prefs.edit().putBoolean("onboarding_done", value).apply()
@@ -33,7 +33,6 @@ class LohoStorage(context: Context) {
         get() = prefs.getStringSet("saved_widget_ids", emptySet()) ?: emptySet()
         set(value) = prefs.edit().putStringSet("saved_widget_ids", value).apply()
 
-    // --- TEMEL & GÖRSEL AYARLAR ---
     var iconCornerRadius: Float
         get() = prefs.getFloat("icon_corner", 16f)
         set(value) = prefs.edit().putFloat("icon_corner", value).apply()
@@ -186,6 +185,7 @@ class LohoStorage(context: Context) {
             obj.put("packageName", item.packageName ?: "")
             obj.put("isFolder", item.isFolder)
             obj.put("pageIndex", item.pageIndex)
+            obj.put("cellIndex", item.cellIndex)
             obj.put("folderApps", JSONArray(item.folderApps))
             arr.put(obj)
         }
@@ -212,7 +212,8 @@ class LohoStorage(context: Context) {
                         packageName = pkg,
                         isFolder = obj.optBoolean("isFolder", false),
                         folderApps = fApps,
-                        pageIndex = obj.optInt("pageIndex", 0)
+                        pageIndex = obj.optInt("pageIndex", 0),
+                        cellIndex = obj.optInt("cellIndex", -1)
                     )
                 )
             }
