@@ -5,6 +5,8 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.os.Bundle
+import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -15,7 +17,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,7 +29,7 @@ class LohoWidgetManager(private val context: Context) {
         const val HOST_ID = 1024
     }
 
-    val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
+    val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context.applicationContext)
     val appWidgetHost: AppWidgetHost = AppWidgetHost(context.applicationContext, HOST_ID)
 
     fun startListening() {
@@ -48,19 +49,25 @@ class LohoWidgetManager(private val context: Context) {
     fun getInstalledWidgets(): List<AppWidgetProviderInfo> {
         return try {
             appWidgetManager.installedProviders.sortedBy {
-                it.loadLabel(context.packageManager).lowercase()
+                try { it.loadLabel(context.packageManager).lowercase() } catch (_: Exception) { "" }
             }
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    fun createHostView(appWidgetId: Int): AppWidgetHostView? {
+    fun createHostView(ctx: Context, appWidgetId: Int): AppWidgetHostView? {
         return try {
             val info = appWidgetManager.getAppWidgetInfo(appWidgetId) ?: return null
-            appWidgetHost.createView(context, appWidgetId, info).apply {
-                setAppWidget(appWidgetId, info)
-            }
+            val view = appWidgetHost.createView(ctx.applicationContext, appWidgetId, info)
+            view.setAppWidget(appWidgetId, info)
+            view.updateAppWidgetOptions(Bundle().apply {
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 360)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160)
+            })
+            view
         } catch (_: Exception) {
             null
         }
@@ -73,31 +80,36 @@ fun LohoRealWidgetCard(
     widgetManager: LohoWidgetManager,
     onRemove: () -> Unit
 ) {
-    val hostView = remember(appWidgetId) { widgetManager.createHostView(appWidgetId) }
-    if (hostView != null) {
-        Box(
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.White.copy(0.10f))
+            .border(0.6.dp, Color.White.copy(0.22f), RoundedCornerShape(22.dp))
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                val view = widgetManager.createHostView(ctx, appWidgetId)
+                if (view != null) {
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view
+                } else {
+                    android.widget.FrameLayout(ctx)
+                }
+            },
+            modifier = Modifier.fillMaxSize().padding(6.dp)
+        )
+        IconButton(
+            onClick = onRemove,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color.White.copy(0.10f))
-                .border(0.6.dp, Color.White.copy(0.22f), RoundedCornerShape(22.dp))
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(0.65f))
         ) {
-            AndroidView(
-                factory = { hostView },
-                modifier = Modifier.fillMaxSize().padding(6.dp)
-            )
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(0.6f))
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Kaldır", tint = Color.White, modifier = Modifier.size(14.dp))
-            }
+            Icon(Icons.Rounded.Close, contentDescription = "Kaldır", tint = Color.White, modifier = Modifier.size(14.dp))
         }
     }
 }
