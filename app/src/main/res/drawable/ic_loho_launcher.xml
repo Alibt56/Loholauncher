@@ -1,18 +1,30 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Arka Plan (Modern Koyu Mavi-Mor Geçiş) -->
+    <path android:pathData="M24,8 L84,8 C92.8,8 100,15.2 100,24 L100,84 C100,92.8 92.8,100 84,100 L24,100 C15.2,100 8,92.8 8,84 L8,24 C8,15.2 15.2,8 24,8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="10"
+                android:endX="98"
+                android:endY="98"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF0A84FF" />
+                <item android:offset="1" android:color="#FF5E5CE6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stilize Beyaz 'L' ve 3D Modül Noktası -->
     <path
-        android:fillColor="#0A84FF"
-        android:pathData="M0,28 C0,12.5 12.5,0 28,0 L80,0 C95.5,0 108,12.5 108,28 L108,80 C108,95.5 95.5,108 80,108 L28,108 C12.5,108 0,95.5 0,80 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,28 L46,28 L46,68 L74,68 L74,80 L34,80 Z" />
     <path
-        android:fillColor="#5E5CE6"
-        android:pathData="M0,54 L108,0 L108,80 C108,95.5 95.5,108 80,108 L28,108 C12.5,108 0,95.5 0,80 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,26 L46,26 L46,70 L76,70 L76,82 L34,82 Z" />
-    <path
-        android:fillColor="#30D158"
-        android:pathData="M68,26 A10,10 0 1,0 68,46 A10,10 0 1,0 68,26 Z" />
+        android:fillColor="#FF64D2FF"
+        android:pathData="M62,28 L74,28 C76.2,28 78,29.8 78,32 L78,44 C78,46.2 76.2,48 74,48 L62,48 C59.8,48 58,46.2 58,44 L58,32 C58,29.8 59.8,28 62,28 Z" />
 </vector>
