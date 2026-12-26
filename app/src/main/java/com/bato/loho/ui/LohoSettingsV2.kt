@@ -20,10 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bato.loho.data.LohoIconPackManager
 import com.bato.loho.data.LohoStorage
 
 @Composable
@@ -36,6 +36,7 @@ fun LohoSettingsV2Screen(
     accentColorHex: Long, onAccentColor: (Long) -> Unit,
     clockStyle: Int, onClockStyle: (Int) -> Unit,
     iconShapeName: String, onIconShapeChange: (String) -> Unit,
+    iconPackPkg: String, onIconPackChange: (String) -> Unit,
     iconCornerRadius: Float, onCornerChange: (Float) -> Unit,
     iconSizeDp: Float, onIconSizeChange: (Float) -> Unit,
     hideLabels: Boolean, onHideLabelsChange: (Boolean) -> Unit,
@@ -50,80 +51,62 @@ fun LohoSettingsV2Screen(
     showFpsOverlay: Boolean, onFpsToggle: (Boolean) -> Unit,
     lockedCount: Int, hiddenCount: Int,
     onOpenHiddenVault: () -> Unit, onResetHidden: () -> Unit,
-    onExportBackup: () -> Unit, onImportBackup: (String) -> Unit,
+    onExportBackupFile: () -> Unit, onImportBackupFile: () -> Unit,
     onSettingsChanged: () -> Unit,
     onClose: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var activePage by remember { mutableStateOf<String?>(null) }
-    var backupInput by remember { mutableStateOf("") }
 
-    // Modül B & C durumları (storage ile canlı senkron)
     var smartPanelEnabled by remember { mutableStateOf(storage.smartPanelEnabled) }
     var smartPanelSide by remember { mutableStateOf(storage.smartPanelSide) }
     var edgeLightingEnabled by remember { mutableStateOf(storage.edgeLightingEnabled) }
     var edgeColorHex by remember { mutableStateOf(storage.edgeLightingColorHex) }
     var zeroScreenEnabled by remember { mutableStateOf(storage.zeroScreenEnabled) }
     var lockDesktop by remember { mutableStateOf(storage.lockDesktop) }
+    var drawerHorizontal by remember { mutableStateOf(storage.drawerHorizontal) }
     var doubleTapAction by remember { mutableStateOf(storage.doubleTapAction) }
     var swipeUpAction by remember { mutableStateOf(storage.swipeUpAction) }
     var swipeDownAction by remember { mutableStateOf(storage.swipeDownAction) }
 
+    val installedPacks = remember { LohoIconPackManager.getInstalledIconPacks(context) }
     val accentColor = Color(accentColorHex)
     val paletteColors = listOf(0xFF0A84FFL, 0xFF30D158L, 0xFFBF5AF2L, 0xFFFF375FL, 0xFFFF9F0AL, 0xFF64D2FFL)
 
     val categories = listOf(
-        Triple("personalize", "Kişiselleştirme & Tema Motoru", Pair(Icons.Rounded.Palette, accentColor)),
+        Triple("personalize", "Kişiselleştirme & İkon Paketleri", Pair(Icons.Rounded.Palette, accentColor)),
         Triple("special", "Özel İşlevler (XOS Special)", Pair(Icons.Rounded.AutoAwesome, Color(0xFFBF5AF2))),
-        Triple("gestures", "Hareketler & Masaüstü Düzeni", Pair(Icons.Rounded.TouchApp, Color(0xFF30D158))),
+        Triple("gestures", "Hareketler, Çekmece & Masaüstü", Pair(Icons.Rounded.TouchApp, Color(0xFF30D158))),
         Triple("notif", "Bildirimler, Rozetler & Durum Çubuğu", Pair(Icons.Rounded.NotificationsActive, Color(0xFF0A84FF))),
         Triple("wallpaper", "Duvar Kağıdı & Galeri", Pair(Icons.Rounded.Wallpaper, Color(0xFFFF375F))),
         Triple("system", "Sistem Köprüleri (Wi-Fi, Pil, Ses)", Pair(Icons.Rounded.SettingsSuggest, Color(0xFF5E5CE6))),
         Triple("privacy", "Gizli Kasa & Parmak İzi Kilidi", Pair(Icons.Rounded.Fingerprint, Color(0xFFFF9F0A))),
-        Triple("backup", "Yedekleme & Geri Yükleme", Pair(Icons.Rounded.Backup, Color(0xFF64D2FF))),
-        Triple("about", "Loho OS 7.0 & Geliştirici", Pair(Icons.Rounded.Info, Color(0xFF8E8E93)))
+        Triple("backup", ".loho Dosya Yedekleme & Geri Yükleme", Pair(Icons.Rounded.Backup, Color(0xFF64D2FF))),
+        Triple("about", "Loho OS 8.0 Final & Geliştirici", Pair(Icons.Rounded.Info, Color(0xFF8E8E93)))
     )
 
     fun openSystemSetting(action: String) {
-        try {
-            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {}
+        try { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(themeColors.panelBg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(themeColors.panelBg).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (activePage != null) {
-                    IconButton(onClick = { activePage = null }) { Icon(Icons.Rounded.ArrowBack, null, tint = themeColors.primaryText) }
-                }
-                Text(
-                    text = if (activePage == null) "Loho Ayarlar" else categories.first { it.first == activePage }.second,
-                    color = themeColors.primaryText, fontSize = 19.sp, fontWeight = FontWeight.Bold
-                )
+                if (activePage != null) IconButton(onClick = { activePage = null }) { Icon(Icons.Rounded.ArrowBack, null, tint = themeColors.primaryText) }
+                Text(if (activePage == null) "Loho Ayarlar" else categories.first { it.first == activePage }.second, color = themeColors.primaryText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = themeColors.primaryText) }
         }
 
         if (activePage == null) {
             OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                placeholder = { Text("Ayarlarda ara...") },
+                value = query, onValueChange = { query = it }, placeholder = { Text("Ayarlarda ara...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null, tint = accentColor) },
-                singleLine = true, shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
+                singleLine = true, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
             )
             val filtered = if (query.isBlank()) categories else categories.filter { it.second.contains(query, ignoreCase = true) }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (query.isBlank()) {
-                    item { LohoDeviceSummaryCard(batteryPct = batteryPct, themeColors = themeColors) }
-                }
+                if (query.isBlank()) item { LohoDeviceSummaryCard(batteryPct = batteryPct, themeColors = themeColors) }
                 items(filtered) { (id, title, iconPair) ->
                     Surface(
                         color = themeColors.cardBg, shape = RoundedCornerShape(18.dp),
@@ -147,7 +130,6 @@ fun LohoSettingsV2Screen(
                     item {
                         when (activePage) {
                             "personalize" -> {
-                                // Canlı Önizleme Kutusu
                                 val previewShape = getLohoIconShape(iconShapeName, iconCornerRadius)
                                 Box(
                                     modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(20.dp))
@@ -163,48 +145,40 @@ fun LohoSettingsV2Screen(
                                                         Icon(ic, null, tint = Color.White, modifier = Modifier.size(22.dp))
                                                     }
                                                     if (i == 1 && badgeStyle != "Kapalı") {
-                                                        Box(
-                                                            modifier = Modifier.align(Alignment.TopEnd).size(if (badgeStyle == "Nokta") 10.dp else 18.dp).clip(CircleShape).background(Color(badgeColorHex)),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
+                                                        Box(modifier = Modifier.align(Alignment.TopEnd).size(if (badgeStyle == "Nokta") 10.dp else 18.dp).clip(CircleShape).background(Color(badgeColorHex)), contentAlignment = Alignment.Center) {
                                                             if (badgeStyle == "Sayı") Text("3", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                                         }
                                                     }
                                                 }
-                                                if (!hideLabels) {
-                                                    Spacer(Modifier.height(4.dp))
-                                                    Text(lbl, color = Color.White, fontSize = 10.sp)
-                                                }
+                                                if (!hideLabels) { Spacer(Modifier.height(4.dp)); Text(lbl, color = Color.White, fontSize = 10.sp) }
                                             }
                                         }
+                                    }
+                                }
+
+                                Text("3. Parti İkon Paketi (${installedPacks.size} yüklü)", color = themeColors.primaryText, fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(selected = iconPackPkg.isBlank(), onClick = { onIconPackChange("") }, label = { Text("Sistem", fontSize = 11.sp) })
+                                    installedPacks.take(3).forEach { pack ->
+                                        FilterChip(selected = iconPackPkg == pack.packageName, onClick = { onIconPackChange(pack.packageName) }, label = { Text(pack.label, fontSize = 11.sp) })
                                     }
                                 }
 
                                 Text("Dinamik Vurgu Rengi", color = themeColors.primaryText, fontWeight = FontWeight.SemiBold)
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     paletteColors.forEach { hex ->
-                                        Box(
-                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(hex))
-                                                .border(if (accentColorHex == hex) 3.dp else 0.dp, Color.White, CircleShape)
-                                                .clickable { onAccentColor(hex) }
-                                        )
+                                        Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(hex)).border(if (accentColorHex == hex) 3.dp else 0.dp, Color.White, CircleShape).clickable { onAccentColor(hex) })
                                     }
                                 }
 
                                 Text("Tema Modu: $themeMode", color = themeColors.primaryText)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("Koyu", "AMOLED", "Açık").forEach { m -> FilterChip(selected = themeMode == m, onClick = { onThemeMode(m) }, label = { Text(m) }) }
-                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Koyu", "AMOLED", "Açık").forEach { m -> FilterChip(selected = themeMode == m, onClick = { onThemeMode(m) }, label = { Text(m) }) } }
 
                                 Text("Saat Widget Stili", color = themeColors.primaryText)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    (0..4).forEach { s -> FilterChip(selected = clockStyle == s, onClick = { onClockStyle(s) }, label = { Text("S${s + 1}") }) }
-                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { (0..4).forEach { s -> FilterChip(selected = clockStyle == s, onClick = { onClockStyle(s) }, label = { Text("S${s + 1}") }) } }
 
                                 Text("İkon Şekli: $iconShapeName", color = themeColors.primaryText)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("Varsayılan", "Daire", "Damla", "Kare").forEach { sh -> FilterChip(selected = iconShapeName == sh, onClick = { onIconShapeChange(sh) }, label = { Text(sh, fontSize = 11.sp) }) }
-                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Varsayılan", "Daire", "Damla", "Kare").forEach { sh -> FilterChip(selected = iconShapeName == sh, onClick = { onIconShapeChange(sh) }, label = { Text(sh, fontSize = 11.sp) }) } }
 
                                 Text("İkon Boyutu: ${iconSizeDp.toInt()} dp", color = themeColors.primaryText)
                                 Slider(value = iconSizeDp, onValueChange = onIconSizeChange, valueRange = 44f..66f)
@@ -212,90 +186,55 @@ fun LohoSettingsV2Screen(
                                 Slider(value = iconCornerRadius, onValueChange = onCornerChange, valueRange = 6f..30f)
                                 SettingsSwitchRow("İkon İsimlerini Gizle", hideLabels, themeColors.primaryText, onHideLabelsChange)
                                 Text("Izgara Sütun Sayısı: $gridColumns", color = themeColors.primaryText)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(4, 5).forEach { c -> FilterChip(selected = gridColumns == c, onClick = { onGridColumnsChange(c) }, label = { Text("${c}'lü") }) }
-                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(4, 5).forEach { c -> FilterChip(selected = gridColumns == c, onClick = { onGridColumnsChange(c) }, label = { Text("${c}'lü") }) } }
                                 Text("3D Geçiş: $pageTransition", color = themeColors.primaryText)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("Varsayılan", "Yakınlaştırma", "Küp", "Kart").forEach { t -> FilterChip(selected = pageTransition == t, onClick = { onPageTransitionChange(t) }, label = { Text(t, fontSize = 11.sp) }) }
-                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Varsayılan", "Yakınlaştırma", "Küp", "Kart").forEach { t -> FilterChip(selected = pageTransition == t, onClick = { onPageTransitionChange(t) }, label = { Text(t, fontSize = 11.sp) }) } }
                             }
 
                             "special" -> {
-                                SettingsSwitchRow("Akıllı Panel (Kenar Çubuğu)", smartPanelEnabled, themeColors.primaryText) {
-                                    smartPanelEnabled = it; storage.smartPanelEnabled = it; onSettingsChanged()
-                                }
+                                SettingsSwitchRow("Akıllı Panel (Kenar Çubuğu)", smartPanelEnabled, themeColors.primaryText) { smartPanelEnabled = it; storage.smartPanelEnabled = it; onSettingsChanged() }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("Sağ", "Sol").forEach { side ->
-                                        FilterChip(selected = smartPanelSide == side, onClick = { smartPanelSide = side; storage.smartPanelSide = side; onSettingsChanged() }, label = { Text("$side Kenar") })
-                                    }
+                                    listOf("Sağ", "Sol").forEach { side -> FilterChip(selected = smartPanelSide == side, onClick = { smartPanelSide = side; storage.smartPanelSide = side; onSettingsChanged() }, label = { Text("$side Kenar") }) }
                                 }
                                 HorizontalDivider(color = themeColors.border)
-                                SettingsSwitchRow("Kenar Aydınlatması (Edge Lighting)", edgeLightingEnabled, themeColors.primaryText) {
-                                    edgeLightingEnabled = it; storage.edgeLightingEnabled = it; onSettingsChanged()
-                                }
+                                SettingsSwitchRow("Kenar Aydınlatması (Edge Lighting)", edgeLightingEnabled, themeColors.primaryText) { edgeLightingEnabled = it; storage.edgeLightingEnabled = it; onSettingsChanged() }
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    paletteColors.forEach { hex ->
-                                        Box(
-                                            modifier = Modifier.size(30.dp).clip(CircleShape).background(Color(hex))
-                                                .border(if (edgeColorHex == hex) 3.dp else 0.dp, Color.White, CircleShape)
-                                                .clickable { edgeColorHex = hex; storage.edgeLightingColorHex = hex; onSettingsChanged() }
-                                        )
-                                    }
+                                    paletteColors.forEach { hex -> Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(Color(hex)).border(if (edgeColorHex == hex) 3.dp else 0.dp, Color.White, CircleShape).clickable { edgeColorHex = hex; storage.edgeLightingColorHex = hex; onSettingsChanged() }) }
                                 }
                                 HorizontalDivider(color = themeColors.border)
-                                SettingsSwitchRow("Sıfır Ekran (Sol Özet Sayfası)", zeroScreenEnabled, themeColors.primaryText) {
-                                    zeroScreenEnabled = it; storage.zeroScreenEnabled = it; onSettingsChanged()
-                                }
+                                SettingsSwitchRow("Sıfır Ekran (Sol Özet Sayfası)", zeroScreenEnabled, themeColors.primaryText) { zeroScreenEnabled = it; storage.zeroScreenEnabled = it; onSettingsChanged() }
                             }
 
                             "gestures" -> {
-                                SettingsSwitchRow("Masaüstü Düzenini Kilitle", lockDesktop, themeColors.primaryText) {
-                                    lockDesktop = it; storage.lockDesktop = it; onSettingsChanged()
-                                }
+                                SettingsSwitchRow("Masaüstü Düzenini Kilitle", lockDesktop, themeColors.primaryText) { lockDesktop = it; storage.lockDesktop = it; onSettingsChanged() }
+                                SettingsSwitchRow("Yatay Sayfalı Uygulama Çekmecesi", drawerHorizontal, themeColors.primaryText) { drawerHorizontal = it; storage.drawerHorizontal = it; onSettingsChanged() }
                                 HorizontalDivider(color = themeColors.border)
                                 Text("Boş Alana Çift Dokunma: $doubleTapAction", color = themeColors.primaryText, fontSize = 14.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("Yok", "Arama", "AOD", "Fener").forEach { act ->
-                                        FilterChip(selected = doubleTapAction == act, onClick = { doubleTapAction = act; storage.doubleTapAction = act; onSettingsChanged() }, label = { Text(act, fontSize = 11.sp) })
-                                    }
+                                    listOf("Ekranı Kilitle", "Arama", "AOD", "Fener").forEach { act -> FilterChip(selected = doubleTapAction == act, onClick = { doubleTapAction = act; storage.doubleTapAction = act; onSettingsChanged() }, label = { Text(act, fontSize = 10.sp) }) }
                                 }
                                 Text("Yukarı Kaydırma: $swipeUpAction", color = themeColors.primaryText, fontSize = 14.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("Çekmece", "Arama", "Hızlı Panel").forEach { act ->
-                                        FilterChip(selected = swipeUpAction == act, onClick = { swipeUpAction = act; storage.swipeUpAction = act; onSettingsChanged() }, label = { Text(act, fontSize = 11.sp) })
-                                    }
+                                    listOf("Çekmece", "Arama", "Hızlı Panel").forEach { act -> FilterChip(selected = swipeUpAction == act, onClick = { swipeUpAction = act; storage.swipeUpAction = act; onSettingsChanged() }, label = { Text(act, fontSize = 11.sp) }) }
                                 }
                                 Text("Orta Aşağı Kaydırma: $swipeDownAction", color = themeColors.primaryText, fontSize = 14.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("Arama", "Bildirimler", "Hızlı Panel").forEach { act ->
-                                        FilterChip(selected = swipeDownAction == act, onClick = { swipeDownAction = act; storage.swipeDownAction = act; onSettingsChanged() }, label = { Text(act, fontSize = 11.sp) })
-                                    }
+                                    listOf("Arama", "Bildirimler", "Hızlı Panel").forEach { act -> FilterChip(selected = swipeDownAction == act, onClick = { swipeDownAction = act; storage.swipeDownAction = act; onSettingsChanged() }, label = { Text(act, fontSize = 11.sp) }) }
                                 }
                             }
 
                             "notif" -> {
                                 Text("İkon Rozet Stili: $badgeStyle", color = themeColors.primaryText)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("Sayı", "Nokta", "Kapalı").forEach { st ->
-                                        FilterChip(selected = badgeStyle == st, onClick = { onBadgeStyle(st) }, label = { Text(st) })
-                                    }
-                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Sayı", "Nokta", "Kapalı").forEach { st -> FilterChip(selected = badgeStyle == st, onClick = { onBadgeStyle(st) }, label = { Text(st) }) } }
                                 Text("Rozet Rengi", color = themeColors.primaryText)
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     listOf(0xFFFF3B30L, 0xFF0A84FFL, 0xFF30D158L, 0xFFFF9F0AL, 0xFFBF5AF2L).forEach { hex ->
-                                        Box(
-                                            modifier = Modifier.size(30.dp).clip(CircleShape).background(Color(hex))
-                                                .border(if (badgeColorHex == hex) 3.dp else 0.dp, Color.White, CircleShape)
-                                                .clickable { onBadgeColor(hex) }
-                                        )
+                                        Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(Color(hex)).border(if (badgeColorHex == hex) 3.dp else 0.dp, Color.White, CircleShape).clickable { onBadgeColor(hex) })
                                     }
                                 }
                                 SettingsSwitchRow("Durum Çubuğunda Ağ Hızı", showNetSpeed, themeColors.primaryText, onShowNetSpeed)
                                 Spacer(Modifier.height(6.dp))
-                                Button(onClick = { openSystemSetting(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Android Bildirim İznini Aç")
-                                }
+                                Button(onClick = { openSystemSetting(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }, modifier = Modifier.fillMaxWidth()) { Text("Android Bildirim İznini Aç") }
                             }
 
                             "wallpaper" -> {
@@ -314,15 +253,12 @@ fun LohoSettingsV2Screen(
                                     Triple("Pil ve Güç Tasarrufu", Icons.Rounded.BatteryStd, Settings.ACTION_BATTERY_SAVER_SETTINGS),
                                     Triple("Ses ve Titreşim", Icons.Rounded.VolumeUp, Settings.ACTION_SOUND_SETTINGS),
                                     Triple("Depolama Alanı", Icons.Rounded.Storage, Settings.ACTION_INTERNAL_STORAGE_SETTINGS),
-                                    Triple("Uygulama Yönetimi", Icons.Rounded.Apps, Settings.ACTION_APPLICATION_SETTINGS),
+                                    Triple("Erişilebilirlik (Ekran Kilidi)", Icons.Rounded.ScreenLockPortrait, Settings.ACTION_ACCESSIBILITY_SETTINGS),
                                     Triple("Varsayılan Ana Ekran", Icons.Rounded.Home, Settings.ACTION_HOME_SETTINGS)
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     bridges.forEach { (lbl, ic, act) ->
-                                        Surface(
-                                            color = themeColors.panelBg.copy(0.6f), shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth().clickable { openSystemSetting(act) }
-                                        ) {
+                                        Surface(color = themeColors.panelBg.copy(0.6f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { openSystemSetting(act) }) {
                                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(ic, null, tint = accentColor, modifier = Modifier.size(22.dp))
                                                 Spacer(Modifier.width(12.dp))
@@ -343,21 +279,19 @@ fun LohoSettingsV2Screen(
                             }
 
                             "backup" -> {
-                                Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) { Text("Yedeği Dışa Aktar (.loho JSON)") }
+                                Text("Tüm ana ekran düzenini, klasörleri ve temaları cihaz hafızasına .loho dosyası olarak kaydedip geri yükleyebilirsin.", color = themeColors.secondaryText, fontSize = 13.sp)
                                 Spacer(Modifier.height(10.dp))
-                                OutlinedTextField(value = backupInput, onValueChange = { backupInput = it }, label = { Text("JSON Yedeği Yapıştır") }, modifier = Modifier.fillMaxWidth())
-                                Spacer(Modifier.height(6.dp))
-                                Button(onClick = { onImportBackup(backupInput) }, modifier = Modifier.fillMaxWidth()) { Text("Yedeği Geri Yükle") }
+                                Button(onClick = onExportBackupFile, modifier = Modifier.fillMaxWidth()) { Text("Cihaza .loho Dosyası Olarak Kaydet") }
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(onClick = onImportBackupFile, modifier = Modifier.fillMaxWidth()) { Text("Cihazdan .loho Yedeği Yükle") }
                             }
 
                             "about" -> {
-                                Text("Loho OS 7.0 • Bato Apps", color = themeColors.primaryText, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text("Loho OS 8.0 Final • Bato Apps", color = themeColors.primaryText, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                                 Spacer(Modifier.height(6.dp))
                                 SettingsSwitchRow("Canlı FPS Sayacı (120 Hz)", showFpsOverlay, themeColors.primaryText, onFpsToggle)
                                 Spacer(Modifier.height(8.dp))
-                                Button(onClick = { openSystemSetting(Settings.ACTION_HOME_SETTINGS) }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Varsayılan Ana Ekran Olarak Seç")
-                                }
+                                Button(onClick = { openSystemSetting(Settings.ACTION_HOME_SETTINGS) }, modifier = Modifier.fillMaxWidth()) { Text("Varsayılan Ana Ekran Olarak Seç") }
                             }
                         }
                     }
