@@ -471,7 +471,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
         modifier = Modifier
             .fillMaxSize()
             .background(wallpaperBrush)
-            // İki Parmakla Ekranı Kıstırma (Pinch-to-Zoom)
             .pointerInput(activeBuiltInApp, showSettings, showDrawer) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -513,7 +512,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             }
     ) {
         Box(modifier = Modifier.fillMaxSize().blur(if (blurHome) 16.dp else 0.dp)) {
-            // 1. Üst Durum Çubuğu + Dinamik Kapsül
             Row(
                 modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
@@ -549,7 +547,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                 }
             }
 
-            // 2. Ana Ekran Sayfaları (Kıstırma Modunda Küçülür + Serbest Hücreli Izgara)
             Column(
                 modifier = Modifier.fillMaxSize().padding(top = 56.dp, bottom = 18.dp, start = 14.dp, end = 14.dp),
                 verticalArrangement = Arrangement.SpaceBetween
@@ -616,14 +613,12 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                 }
                             }
 
-                            // SERBEST HÜCRELİ IZGARA (Herhangi bir boş kareye sürükle-bırak)
                             BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
                                 val cellW = maxWidth / gridColumns
                                 val cellH = maxHeight / gridRows
                                 val cellWPx = with(LocalDensity.current) { cellW.toPx() }
                                 val cellHPx = with(LocalDensity.current) { cellH.toPx() }
 
-                                // Sabit 4 Sistem İkonu (Sayfa 0, Hücre 0..3)
                                 if (homePage == 0) {
                                     val builtIns = listOf(
                                         Triple("Ayarlar", Icons.Rounded.Settings, listOf(Color(0xFF636366), Color(0xFF3A3A3C))) to { showSettings = true },
@@ -641,7 +636,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                                     }
                                 }
 
-                                // Kullanıcı Uygulamaları & Klasörler (Serbest Hücrelerde)
                                 pageItems.forEach { item ->
                                     val safeCell = item.cellIndex.coerceIn(if (homePage == 0) 4 else 0, (gridColumns * gridRows) - 1)
                                     val col = safeCell % gridColumns
@@ -744,14 +738,12 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
 
                 LohoAnimatedPageIndicator(pageCount = totalPagerPages, currentPage = pagerState.currentPage)
 
-                // Alt Bar: Normal Modda Dock, Kıstırma Modunda XOS Düzenleme Barı
                 if (showPinchMenu) {
                     Column(
                         modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Sayfa Ekle / Sil + Saat & Arama Toggle Hapı
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(0.55f)).border(0.8.dp, Color.White.copy(0.22f), RoundedCornerShape(22.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -770,7 +762,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
                             }
                         }
 
-                        // XOS Alt Kıstırma Butonları: Duvar Kağıdı / Widgetlar / Simge Stili / Ayarlar
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -835,7 +826,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // Kıstırma Menüsü -> Hızlı Simge Stili Diyaloğu
         if (showIconStyleQuickDialog) {
             AlertDialog(
                 onDismissRequest = { showIconStyleQuickDialog = false }, containerColor = Color(0xFF1C1C1E),
@@ -858,7 +848,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // 3. Uzun Basma Menüsü (+ Dinamik Android Kısayolları)
         selectedItemForMenu?.let { item ->
             val pkg = item.packageName
             val isLocked = pkg != null && pkg in lockedApps
@@ -1003,7 +992,6 @@ fun LohoLauncherRoot(activity: FragmentActivity) {
             )
         }
 
-        // Gerçek Android Widget Seçici Diyaloğu
         if (showWidgetPicker) {
             val providers = remember { widgetManager.getInstalledWidgets() }
             AlertDialog(
